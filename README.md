@@ -61,11 +61,25 @@ The defaults match the [Argo-Link](https://github.com/RobinsonArgo/Argo-Link) st
 
 ## Install
 
-With [BRAT](https://github.com/TfTHacker/obsidian42-brat): **Add beta plugin** → `RobinsonArgo/Bright-Anatomy`. BRAT installs it and keeps it updated.
+Quit Obsidian first; the installer finds your vaults and asks which one.
 
-Manually: download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/RobinsonArgo/Bright-Anatomy/releases/latest) into `<vault>/.obsidian/plugins/bright-anatomy/`, then enable **Bright Anatomy** under Community plugins.
+**Mac, one line in Terminal:**
+```
+curl -fsSL https://raw.githubusercontent.com/RobinsonArgo/Bright-Anatomy/main/install.sh | zsh
+```
 
-Open it from the brain icon in the ribbon or with the **Open brain view** command. View settings are in the ☰ panel inside the view.
+**Windows, one line in PowerShell** (Start menu → type PowerShell → Enter):
+```
+irm https://raw.githubusercontent.com/RobinsonArgo/Bright-Anatomy/main/install.ps1 | iex
+```
+
+**Or double-click:** download this repo (**Code → Download ZIP**), unzip it, then double-click **Install Bright Anatomy.command** (Mac) or **Install Bright Anatomy.cmd** (Windows). If macOS says it can't verify the file: System Settings → Privacy & Security → **Open Anyway**. If Windows says it protected your PC: **More info → Run anyway**.
+
+The installer downloads the latest release into your vault's plugins folder, turns it on, and, if you use [BRAT](https://github.com/TfTHacker/obsidian42-brat), adds it there so it updates itself every time Obsidian starts. Without BRAT, run the installer again to update. [Argo-Link](https://github.com/RobinsonArgo/Argo-Link) installs it for you.
+
+Then open Obsidian and click the brain icon in the ribbon, or run **Open brain view** (Cmd/Ctrl+P). If community plugins are off: **Settings → Community plugins → Turn on community plugins**. View settings are in the ☰ panel inside the view.
+
+**By hand:** download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/RobinsonArgo/Bright-Anatomy/releases/latest) into `<vault>/.obsidian/plugins/bright-anatomy/`, then turn on **Bright Anatomy** under Community plugins. Or in BRAT: **Add beta plugin** → `RobinsonArgo/Bright-Anatomy`.
 
 ## Privacy
 
