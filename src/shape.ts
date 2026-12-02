@@ -258,6 +258,26 @@ function sacrumPoint(r: () => number): Vec3 {
 	return [(r() - 0.5) * 2 * w, c[1] - (t > 1 ? (t - 1) * 3.4 : 0), c[2] + 0.06 * (1 - s) + gauss(r) * 0.01];
 }
 
+// the bridge: a corpus callosum arching front to back between the hemispheres, then a stalk down to the top vertebra
+export const BRIDGE = 40;
+const BRIDGE_PATH: Vec3[] = [[0, 0.08, 0.3], [0, 0.2, 0.42], [0, 0.36, 0.3], [0, 0.42, 0], [0, 0.34, -0.3], [0, 0.18, -0.4], [0, 0.02, -0.28], spinePoint(0), spinePoint(0.09), spinePoint(0.17)];
+export function bridgeCenter(s: number): Vec3 {
+	// s: 0 at the front of the arch, 1 at the spine
+	const f = Math.min(1, Math.max(0, s)) * (BRIDGE_PATH.length - 1), i = Math.min(BRIDGE_PATH.length - 2, Math.floor(f)), u = f - i;
+	const at = (k: number) => BRIDGE_PATH[Math.max(0, Math.min(BRIDGE_PATH.length - 1, k))];
+	const [a, b, c, d] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+	return [0, 1, 2].map(k => 0.5 * (2 * b[k] + (c[k] - a[k]) * u + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * u * u + (3 * b[k] - a[k] - 3 * c[k] + d[k]) * u * u * u)) as Vec3;
+}
+// a point on the bridge near s: a wide thin band across the arch, rounding into the stalk
+export function bridgePoint(s: number, r: () => number): Vec3 {
+	const c = bridgeCenter(s + (r() - 0.5) / BRIDGE * 1.6);
+	const k = Math.min(1, Math.max(0, (s - 0.5) / 0.25)), stalk = k * k * (3 - 2 * k);
+	const w = 0.3 * (1 - stalk) + 0.085 * stalk, h = 0.025 * (1 - stalk) + 0.06 * stalk;
+	const a = r() * Math.PI * 2, rr = Math.sqrt(r()), x = Math.cos(a) * rr * w;
+	// the band's sides curve up into the hemispheres
+	return [x, c[1] + Math.sin(a) * rr * h + (1 - stalk) * x * x * 1.2, c[2] + gauss(r) * h * 0.5];
+}
+
 // the ribcage: 12 ribs hanging off the thoracic vertebrae, curving round to the breastbone
 export const RIBS = 12;
 export function ribPoint(i: number, s: number, side: number): Vec3 {

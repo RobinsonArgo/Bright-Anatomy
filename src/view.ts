@@ -7,7 +7,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import type BrainiacPlugin from "./main";
 import { FORMS, LAYOUTS, Ctx, Label } from "./layouts";
 import { Entry, collectNotes, collectChats, tfidfVectors, ollamaVectors, layout, parseAreas } from "./data";
-import { regionByName, outlinePoints, bodyPoints, rng, Vec3, Region, cortexPool, Snapper, partitionPool, RIBS, VERTEBRAE, vertebraCenter, vertebraPoint, vertT, spinePoint, ribPoint } from "./shape";
+import { regionByName, outlinePoints, bodyPoints, rng, Vec3, Region, cortexPool, Snapper, partitionPool, RIBS, VERTEBRAE, vertebraCenter, vertebraPoint, vertT, spinePoint, ribPoint, BRIDGE, bridgeCenter, bridgePoint } from "./shape";
 
 export const VIEW_TYPE = "bright-anatomy-view";
 
@@ -122,7 +122,7 @@ export class BrainView extends ItemView {
 	private nerves?: THREE.LineSegments;
 	private actTimer = 0;
 	private deg = new Map<string, number>();
-	private site: ({ kind: "spine"; v: number } | { kind: "rib"; i: number; side: number; s: number } | { kind: "brain" | "other" })[] = [];
+	private site: ({ kind: "spine"; v: number } | { kind: "bridge"; s: number } | { kind: "rib"; i: number; side: number; s: number } | { kind: "brain" | "other" })[] = [];
 	private menuPanel!: HTMLElement;
 	private nerveOf = new Map<number, [number, number][]>();
 	private nerveHi?: THREE.LineSegments;
@@ -644,6 +644,8 @@ export class BrainView extends ItemView {
 		// the spine is held up by the most-connected notes (links in + out): the biggest at the top, under the brain
 		const spineRank = new Map<string, number>();
 		const spineSize = new Map<string, number>();
+		// the next most-connected notes are the bridge (corpus callosum) from the brain to the spine: the biggest nearest the spine
+		const bridgeAt = new Map<string, number>();
 		this.deg = new Map();
 		if (s.groupBy === "area") {
 			const deg = this.deg;
@@ -654,10 +656,11 @@ export class BrainView extends ItemView {
 				deg.set(src, (deg.get(src) ?? 0) + 1);
 			}
 			const ranked = entries.filter(e => e.kind === "note" && (deg.get(e.id) ?? 0) >= 6)
-				.sort((a, b) => (deg.get(b.id) ?? 0) - (deg.get(a.id) ?? 0)).slice(0, VERTEBRAE);
+				.sort((a, b) => (deg.get(b.id) ?? 0) - (deg.get(a.id) ?? 0)).slice(0, VERTEBRAE + BRIDGE);
 			const top = deg.get(ranked[0]?.id ?? "") ?? 1;
 			ranked.forEach((e, i) => {
-				spineRank.set(e.id, i);
+				if (i < VERTEBRAE) spineRank.set(e.id, i);
+				else bridgeAt.set(e.id, 1 - (i - VERTEBRAE + 0.5) / (ranked.length - VERTEBRAE));
 				spineSize.set(e.id, 1.2 + 1.6 * Math.sqrt((deg.get(e.id) ?? 0) / top));
 			});
 		}
@@ -700,7 +703,9 @@ export class BrainView extends ItemView {
 			if (a.hi !== undefined) u = [u[0], a.lo! + u[1] * (a.hi - a.lo!), u[2]];
 			else if (a.of > 1) u = [u[0], (a.slice + u[1]) / a.of, u[2]];
 			const onSpine = spineRank.get(e.id);
+			const onBridge = bridgeAt.get(e.id);
 			if (onSpine !== undefined) this.site[ei] = { kind: "spine", v: onSpine };
+			else if (onBridge !== undefined) this.site[ei] = { kind: "bridge", s: onBridge };
 			else if (a.region?.name === "ribs") {
 				const i = Math.min(RIBS - 1, Math.floor(Math.min(0.999, Math.max(0, u[1])) * RIBS));
 				this.site[ei] = { kind: "rib", i, side: u[0] < 0.5 ? -1 : 1, s: 0.1 + 0.88 * (u[0] < 0.5 ? u[0] * 2 : (u[0] - 0.5) * 2) };
@@ -716,6 +721,9 @@ export class BrainView extends ItemView {
 				if (onSpine !== undefined) {
 					// this note is a vertebra: its own dot at the bone's centre, its paragraphs fill the bone
 					pa = k === 0 ? vertebraCenter(onSpine) : vertebraPoint(onSpine, r);
+				} else if (onBridge !== undefined) {
+					// this note is a slice of the bridge: its paragraphs reach across to both hemispheres
+					pa = k === 0 ? bridgeCenter(onBridge) : bridgePoint(onBridge, r);
 				} else if (a.snap) {
 					if (k === 0) anchor = a.snap.at(u);
 					const t = k === 0 ? anchor : [anchor[0] + gauss(r) * 0.035, anchor[1] + gauss(r) * 0.035, anchor[2] + gauss(r) * 0.035] as Vec3;
@@ -729,7 +737,7 @@ export class BrainView extends ItemView {
 				if (k > 0) do { ox = r() * 2 - 1; oy = r() * 2 - 1; oz = r() * 2 - 1; } while (ox * ox + oy * oy + oz * oz > 1);
 				rand.push(ox, oy, oz);
 				birth.push(b + (k === 0 ? 0 : r() * 0.004));
-				size.push(k === 0 ? (onSpine !== undefined ? spineSize.get(e.id)! : 1.0) : 0.2 + r() * 0.12);
+				size.push(k === 0 ? (spineSize.get(e.id) ?? 1.0) : 0.2 + r() * 0.12);
 				owner.push(ei);
 				part.push(k - 1);
 			}
@@ -745,7 +753,7 @@ export class BrainView extends ItemView {
 		this.anatomyLabels = this.groups.map((g, gi2): Label | null => {
 			let x = 0, y = 0, z = 0, n = 0, xr = 0, nr = 0;
 			entries.forEach((e, ei) => {
-				if (this.gIdx[ei] !== gi2 || this.site[ei]?.kind === "spine") return;
+				if (this.gIdx[ei] !== gi2 || this.site[ei]?.kind === "spine" || this.site[ei]?.kind === "bridge") return;
 				const p = this.primaryIdx[ei];
 				x += posA[p * 3]; y += posA[p * 3 + 1]; z += posA[p * 3 + 2]; n++;
 				if (posA[p * 3] > 0) { xr = Math.max(xr, posA[p * 3]); nr++; }
@@ -871,7 +879,17 @@ export class BrainView extends ItemView {
 			const seen = new Set<string>();
 			const SEG = 14;
 			// nervous system: a note's nerve leaves along its rib (like the nerves between ribs), or from its vertebra,
-			// or down from the brain through the brainstem; it runs the spinal cord and branches out at the other end
+			// or down from the brain through the bridge; it runs the spinal cord and branches out at the other end
+			const alongBridge = (s0: number, s1: number, ox: number) => {
+				const n = Math.max(2, Math.round(Math.abs(s1 - s0) / 0.1)), o: number[][] = [];
+				for (let k = 1; k < n; k++) { const c = bridgeCenter(s0 + (s1 - s0) * k / n); o.push([c[0] + ox, c[1], c[2]]); }
+				return o;
+			};
+			// where a brain or bridge note's nerve meets the bridge (a brain note's: the part of the arch at its depth)
+			const bridgeS = (i: number, p: number[]) => {
+				const st = this.site[i];
+				return st.kind === "bridge" ? st.s : st.kind === "brain" ? 0.2 + 0.3 * clamp01((0.4 - p[2]) / 0.8) : -1;
+			};
 			const out = (i: number, p: number[], rr: () => number): { pts: number[][]; t: number } => {
 				const st = this.site[i];
 				if (st.kind === "rib") {
@@ -882,15 +900,17 @@ export class BrainView extends ItemView {
 					return { pts, t };
 				}
 				if (st.kind === "spine") { const c = spinePoint(vertT(st.v)); return { pts: [p, [0, c[1], c[2]]], t: vertT(st.v) }; }
-				if (st.kind === "brain") {
-					const base = spinePoint(0.12), mid = [p[0] * 0.45, (p[1] + base[1]) / 2 + 0.1, p[2] * 0.4 - 0.08];
-					return { pts: [p, mid, [base[0] + (rr() - 0.5) * 0.04, base[1], base[2]]], t: 0.12 };
+				if (st.kind === "brain" || st.kind === "bridge") {
+					const s0 = bridgeS(i, p);
+					return { pts: [p, ...alongBridge(s0, 1, (rr() - 0.5) * 0.06), spinePoint(0.17)], t: 0.17 };
 				}
 				return { pts: [p], t: -1 };
 			};
 			const nervePath = (i: number, j: number, p: number[], q: number[], rr: () => number): number[][] | null => {
 				const si = this.site[i], sj = this.site[j];
 				if (si.kind === "brain" && sj.kind === "brain") return null; // brain-to-brain keeps the surface arc
+				const bi = bridgeS(i, p), bj = bridgeS(j, q);
+				if (bi >= 0 && bj >= 0) return [p, ...alongBridge(bi, bj, (rr() - 0.5) * 0.06), q]; // meets on the bridge, no trip down the cord
 				const A = out(i, p, rr), B = out(j, q, rr);
 				if (A.t < 0 || B.t < 0) return null;
 				const ox = (rr() - 0.5) * 0.05, oz = (rr() - 0.5) * 0.03;
@@ -927,7 +947,7 @@ export class BrainView extends ItemView {
 						if (Math.hypot(dp[0], dp[1]) < 0.12) dp = dq;
 						if (Math.hypot(dq[0], dq[1]) < 0.12) dq = dp;
 						if (Math.hypot(dp[0], dp[1]) < 0.12) { const an = rr() * Math.PI * 2; dp = dq = [Math.cos(an), Math.sin(an)]; }
-						const bb = this.site[i].kind === "brain" && this.site[j].kind === "brain";
+						const bb = bridgeS(i, p) >= 0 && bridgeS(j, q) >= 0;
 						const f1 = bb ? 0.45 + rr() * 0.35 : 0.7 + rr() * 0.3, f2 = bb ? 0.45 + rr() * 0.35 : 0.7 + rr() * 0.3;
 						const m1 = [p[0] + (q[0] - p[0]) / 3, p[1] + (q[1] - p[1]) / 3, 0], m2 = [p[0] + (q[0] - p[0]) * 2 / 3, p[1] + (q[1] - p[1]) * 2 / 3, 0];
 						const c1 = toSkin(m1, dp[0] * 0.7 + dq[0] * 0.3, dp[1] * 0.7 + dq[1] * 0.3, f1);
