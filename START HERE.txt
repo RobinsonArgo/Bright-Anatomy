@@ -1,0 +1,19 @@
+Install Bright Anatomy
+
+1. Open Obsidian once so it has a vault, then quit it.
+
+2. Mac: press Cmd+Space, type Terminal and press Return. Paste this line and press Return:
+
+curl -fsSL https://raw.githubusercontent.com/RobinsonArgo/Bright-Anatomy/main/install.sh | zsh
+
+   Windows: open the Start menu, type PowerShell and press Enter. Paste this line and press Enter:
+
+irm https://raw.githubusercontent.com/RobinsonArgo/Bright-Anatomy/main/install.ps1 | iex
+
+3. Answer its questions. It downloads Bright Anatomy from github.com/RobinsonArgo and installs it.
+
+If you double-clicked the installer file instead and your computer blocked it (macOS: "could not verify ... is free of malware"; Windows: "protected your PC"), close the message. It appears for downloaded files that aren't signed through a paid developer program; it doesn't mean malware was found. Use the line above, or, if you trust where you got this:
+   Mac: System Settings > Privacy & Security > Open Anyway
+   Windows: More info > Run anyway
+
+You can read the code first: github.com/RobinsonArgo
