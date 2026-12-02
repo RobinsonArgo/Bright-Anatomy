@@ -39,7 +39,6 @@ export interface BrainSettings {
 	areas: string; // one per line: "Name | #colour | brain or body", in display order // one per line: "text in the note's path => Area"; first match wins
 	showBody: boolean;
 	showLabels: boolean;
-	showNerves: boolean; // faint link curves that follow the body (anatomy form)
 	nerveBrightness: number;
 	framing: "body" | "upper" | "brain";
 	fov: number;
@@ -48,6 +47,13 @@ export interface BrainSettings {
 	showActivity: boolean;
 	nerveStyle: "nerves" | "outline";
 	linkColors: "area" | "blood" | "nerve";
+	colorMode: "areas" | "spectrum" | "quiet";
+	showCounts: boolean;
+	bodyColor: string;
+	blendForm: string;
+	firing: boolean;
+	firingRate: number;
+	starfield: boolean;
 	showScan: boolean;
 }
 
@@ -63,7 +69,7 @@ export const DEFAULT_SETTINGS: BrainSettings = {
 	pointSize: 1,
 	rotate: true,
 	rotateSpeed: 1,
-	links: false,
+	links: true,
 	bloom: true,
 	outline: true,
 	groupBy: "area",
@@ -89,7 +95,6 @@ export const DEFAULT_SETTINGS: BrainSettings = {
 	].join("\n"),
 	showBody: true,
 	showLabels: true,
-	showNerves: true,
 	nerveBrightness: 0.045,
 	framing: "body",
 	fov: 45,
@@ -98,6 +103,13 @@ export const DEFAULT_SETTINGS: BrainSettings = {
 	showActivity: true,
 	nerveStyle: "nerves",
 	linkColors: "area",
+	colorMode: "areas",
+	showCounts: true,
+	bodyColor: "#b9e6ff",
+	blendForm: "galaxy",
+	firing: true,
+	firingRate: 1,
+	starfield: true,
 	showScan: false,
 };
 

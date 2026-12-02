@@ -55,6 +55,27 @@ void main() {
 	if (a < 0.004) discard;
 	gl_FragColor = vec4(vC * a, a);
 }`;
+// neurons firing: soft flashes on notes and sparks running along the nerves
+const FIRE_VERT = `
+attribute float aLife; attribute vec3 aColor;
+uniform float uPix, uSize;
+varying float vLife; varying vec3 vC;
+void main() {
+	vLife = aLife; vC = aColor;
+	vec4 mv = modelViewMatrix * vec4(position, 1.0);
+	gl_Position = projectionMatrix * mv;
+	gl_PointSize = aLife <= 0.0 ? 0.0 : uSize * (0.35 + aLife) * uPix / -mv.z;
+}`;
+const FIRE_FRAG = `
+varying float vLife; varying vec3 vC;
+void main() {
+	float d = length(gl_PointCoord - 0.5);
+	float a = exp(-d * d * 14.0) * vLife;
+	if (a < 0.01) discard;
+	vec3 c = mix(vC, vec3(1.0, 0.97, 0.9), 0.55 * vLife);
+	gl_FragColor = vec4(c * a, a);
+}`;
+
 const DUST_VERT = `
 uniform float uMix, uPix, uSize;
 void main() {
@@ -103,6 +124,17 @@ export class BrainView extends ItemView {
 	private deg = new Map<string, number>();
 	private site: ({ kind: "spine"; v: number } | { kind: "rib"; i: number; side: number; s: number } | { kind: "brain" | "other" })[] = [];
 	private menuPanel!: HTMLElement;
+	private nerveOf = new Map<number, [number, number][]>();
+	private nerveHi?: THREE.LineSegments;
+	private nervePos: number[] = [];
+	private blendReady = false;
+	// firing: each link's nerve segments, the links of each note, and the live flashes and sparks
+	private linkSegs: { a: number; b: number; i: number; j: number }[] = [];
+	private linksOf = new Map<number, number[]>();
+	private fire?: THREE.Points;
+	private flashes: { e: number; life: number }[] = [];
+	private sparks: { l: number; fwd: boolean; t: number; speed: number; hops: number }[] = [];
+	private stars?: THREE.Points;
 	private scanBtn!: HTMLElement;
 	private bigMonth!: HTMLElement;
 	private scan!: HTMLElement;
@@ -282,6 +314,11 @@ export class BrainView extends ItemView {
 			btn.onclick = () => { s.layout = f.id; void this.plugin.saveSettings(); this.applyForm(f.id); };
 			this.formBtns.set(f.id, btn);
 		}
+		const bf = row("Blend into").createEl("select");
+		for (const f of FORMS) if (f.id !== "anatomy") bf.createEl("option", { text: f.name, value: f.id });
+		bf.value = s.blendForm;
+		bf.onchange = () => { s.blendForm = bf.value; void this.plugin.saveSettings(); this.blendReady = false; };
+		range("Arrangement", 0, 1, 0.01, () => 0, v => this.blend(v));
 		const ord = row("Order").createEl("select");
 		ord.createEl("option", { text: "Oldest first", value: "old" });
 		ord.createEl("option", { text: "Newest first", value: "new" });
@@ -301,7 +338,6 @@ export class BrainView extends ItemView {
 		check("Body", () => s.showBody, v => { s.showBody = v; if (this.body) this.body.visible = v; });
 		check("Notes", () => true, v => { if (this.points) this.points.visible = v; });
 		check("Labels", () => s.showLabels, v => { s.showLabels = v; this.labelLayer.toggleClass("is-hidden", !v); });
-		check("Connections", () => s.showNerves, v => { s.showNerves = v; this.syncNerves(); });
 		const ns = row("Connections look like").createEl("select");
 		ns.createEl("option", { text: "Nerves", value: "nerves" });
 		ns.createEl("option", { text: "Body outline", value: "outline" });
@@ -335,9 +371,24 @@ export class BrainView extends ItemView {
 		pal.value = s.palette;
 		pal.onchange = () => { s.palette = pal.value; void this.plugin.saveSettings(); this.recolor(); };
 		range("Point size", 0.3, 3, 0.05, () => s.pointSize, v => { s.pointSize = v; if (this.pointMat) this.pointMat.uniforms.uSize.value = v * 22; if (this.dustMat) this.dustMat.uniforms.uSize.value = v; if (this.bodyMat) this.bodyMat.uniforms.uSize.value = v * 1.15; });
+		const cm = row("Colour mode").createEl("select");
+		for (const [t, v] of [["Areas", "areas"], ["Spectrum", "spectrum"], ["Quiet", "quiet"]]) cm.createEl("option", { text: t, value: v });
+		cm.value = s.colorMode;
+		cm.onchange = () => { s.colorMode = cm.value as "areas" | "spectrum" | "quiet"; void this.plugin.saveSettings(); this.recolor(); };
+		check("Counts on labels", () => s.showCounts, v => { s.showCounts = v; this.reframe(); });
+		const sw = row("Body glow").createDiv("mb-swatches");
+		for (const c of ["#b9e6ff", "#ffffff", "#ffd98a", "#ff8fb1", "#a78bfa", "#5eead4", "#86efac", "#fda4af"]) {
+			const b = sw.createEl("button", { cls: "mb-swatch" });
+			b.setCssProps({ "--sw": c });
+			if (c === s.bodyColor) b.addClass("is-on");
+			b.onclick = () => { s.bodyColor = c; void this.plugin.saveSettings(); (this.bodyMat?.uniforms.uColor.value as THREE.Color | undefined)?.set(c); sw.findAll(".mb-swatch").forEach(x => x.toggleClass("is-on", x === b)); };
+		}
 		range("Dot brightness", 0.3, 2, 0.05, () => s.dotBrightness, v => { s.dotBrightness = v; this.recolor(); });
 		range("Dot saturation", 0, 1.6, 0.05, () => s.dotSaturation, v => { s.dotSaturation = v; this.recolor(); });
-		check("All links", () => s.links, v => { s.links = v; if (this.lines) this.lines.visible = v; });
+		check("Links", () => s.links, v => { s.links = v; this.syncNerves(); });
+		check("Neurons firing", () => s.firing, v => { s.firing = v; });
+		range("Firing speed", 0.2, 3, 0.1, () => s.firingRate, v => { s.firingRate = v; });
+		check("Starfield", () => s.starfield, v => { s.starfield = v; });
 		check("Glow", () => s.bloom, v => { s.bloom = v; });
 		check("Brain outline", () => s.outline, v => { s.outline = v; if (this.dust) this.dust.visible = v; });
 
@@ -382,6 +433,16 @@ export class BrainView extends ItemView {
 		this.host.appendChild(r.domElement);
 		this.renderer = r;
 		this.scene.add(this.world);
+		{
+			const r = rng(99), N = 1800, sp = new Float32Array(N * 3);
+			for (let i = 0; i < N; i++) {
+				const u = r() * 2 - 1, a = r() * Math.PI * 2, d = 18 + r() * 22, q = Math.sqrt(1 - u * u);
+				sp.set([Math.cos(a) * q * d, u * d, Math.sin(a) * q * d], i * 3);
+			}
+			const sg = new THREE.BufferGeometry(); sg.setAttribute("position", new THREE.Float32BufferAttribute(sp, 3));
+			this.stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xbcd4ff, size: 0.07, sizeAttenuation: true, transparent: true, opacity: 0.55, depthWrite: false }));
+			this.scene.add(this.stars);
+		}
 		this.camera.fov = this.plugin.settings.fov; this.camera.updateProjectionMatrix();
 		this.camera.position.set(0, 0.3, 6.2);
 		const c = new OrbitControls(this.camera, r.domElement);
@@ -443,6 +504,8 @@ export class BrainView extends ItemView {
 			if (this.time >= 1) this.togglePlay();
 		}
 		for (const m of [this.pointMat, this.lineMat]) if (m) m.uniforms.uMix.value = this.mix;
+		this.updateFiring();
+		if (this.stars) { this.stars.visible = s.starfield; this.stars.rotation.y += 0.00015; }
 		this.controls!.target.lerp(this.targetCenter, 0.06);
 		if (this.aimFront && this.zoomTo !== null) {
 			// swing the camera to look straight at a flat chart
@@ -520,13 +583,13 @@ export class BrainView extends ItemView {
 	}
 
 	private disposeScene() {
-		for (const o of [this.points, this.dust, this.body, this.lines, this.nerves]) {
+		for (const o of [this.points, this.dust, this.body, this.lines, this.nerves, this.nerveHi, this.fire]) {
 			if (!o) continue;
 			this.world.remove(o);
 			o.geometry.dispose();
 			(o.material as THREE.Material).dispose();
 		}
-		this.points = this.dust = this.body = this.lines = this.nerves = undefined;
+		this.points = this.dust = this.body = this.lines = this.nerves = this.nerveHi = this.fire = undefined;
 		this.bodyMat = undefined;
 	}
 
@@ -724,7 +787,7 @@ export class BrainView extends ItemView {
 		bgeo.setAttribute("position", new THREE.BufferAttribute(bodyPoints(14000), 3));
 		this.bodyMat = new THREE.ShaderMaterial({
 			vertexShader: DUST_VERT, fragmentShader: DUST_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize * 1.15 }, uColor: { value: new THREE.Color(0xb9e6ff) } },
+			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize * 1.15 }, uColor: { value: new THREE.Color(s.bodyColor) } },
 		});
 		this.body = new THREE.Points(bgeo, this.bodyMat);
 		this.body.frustumCulled = false;
@@ -760,7 +823,7 @@ export class BrainView extends ItemView {
 		});
 		this.lines = new THREE.LineSegments(lgeo, this.lineMat);
 		this.lines.frustumCulled = false;
-		this.lines.visible = s.links;
+		this.lines.visible = s.links && this.form !== "anatomy";
 		this.world.add(this.lines);
 
 		this.recolor();
@@ -821,6 +884,7 @@ export class BrainView extends ItemView {
 				for (let k = 1; k < n; k++) { const c = spinePoint(A.t + (B.t - A.t) * k / n); cord.push([c[0] + ox, c[1], c[2] + oz]); }
 				return [...A.pts, ...cord, ...B.pts.slice().reverse()];
 			};
+			this.nerveOf = new Map(); this.linkSegs = []; this.linksOf = new Map(); this.flashes = []; this.sparks = [];
 			const tmpCurve = new THREE.CatmullRomCurve3();
 			const ARTERY = new THREE.Color("#ff3048"), VEIN = new THREE.Color("#3a6dff"), NERVE = new THREE.Color("#ffd98a");
 			entries.forEach((e, i) => {
@@ -859,6 +923,10 @@ export class BrainView extends ItemView {
 							pts.push([0, 1, 2].map(d => uu * uu * uu * p[d] + 3 * uu * uu * t * c1[d] + 3 * uu * t * t * c2[d] + t * t * t * q[d]));
 						}
 					}
+					const segStart = nP.length / 6;
+					for (const end of [i, j]) { if (!this.nerveOf.has(end)) this.nerveOf.set(end, []); this.nerveOf.get(end)!.push([segStart, segStart + pts.length - 1]); }
+					const li = this.linkSegs.push({ a: segStart, b: segStart + pts.length - 1, i, j }) - 1;
+					for (const end of [i, j]) { if (!this.linksOf.has(end)) this.linksOf.set(end, []); this.linksOf.get(end)!.push(li); }
 					for (let k = 1; k < pts.length; k++) {
 						const t0 = (k - 1) / (pts.length - 1), t1 = k / (pts.length - 1);
 						nP.push(...pts[k - 1], ...pts[k]);
@@ -872,6 +940,21 @@ export class BrainView extends ItemView {
 			ngeo.setAttribute("color", new THREE.Float32BufferAttribute(nC, 3));
 			const nmat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: s.nerveBrightness, depthWrite: false, blending: THREE.AdditiveBlending });
 			this.nerves = new THREE.LineSegments(ngeo, nmat);
+			this.nervePos = nP;
+			this.nerveHi = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xfff3d6, transparent: true, opacity: 0.85, depthWrite: false, blending: THREE.AdditiveBlending }));
+			this.nerveHi.frustumCulled = false; this.nerveHi.visible = false;
+			this.world.add(this.nerveHi);
+
+			const MAXF = 420, fgeo = new THREE.BufferGeometry();
+			fgeo.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(MAXF * 3), 3));
+			fgeo.setAttribute("aLife", new THREE.Float32BufferAttribute(new Float32Array(MAXF), 1));
+			fgeo.setAttribute("aColor", new THREE.Float32BufferAttribute(new Float32Array(MAXF * 3), 3));
+			this.fire = new THREE.Points(fgeo, new THREE.ShaderMaterial({
+				vertexShader: FIRE_VERT, fragmentShader: FIRE_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+				uniforms: { uPix: { value: this.renderer?.getPixelRatio() ?? 1 }, uSize: { value: 70 } },
+			}));
+			this.fire.frustumCulled = false;
+			this.world.add(this.fire);
 			this.nerves.frustumCulled = false;
 			this.nerves.visible = false;
 			this.world.add(this.nerves);
@@ -892,8 +975,11 @@ export class BrainView extends ItemView {
 		const byArea = this.plugin.settings.groupBy === "area";
 		const areaColors = parseAreas(this.plugin.settings.areas).colors;
 		const usePal = this.plugin.settings.palette !== "Default";
+		const mode = this.plugin.settings.colorMode;
 		this.groups.forEach((g, i) => {
-			if (byArea && !usePal && areaColors[g.name]) g.color.set(areaColors[g.name]);
+			if (mode === "spectrum") g.color.setHSL(0.66 - 0.66 * (n === 1 ? 0 : i / (n - 1)), 0.85, 0.6);
+			else if (mode === "quiet") g.color.setHSL(0.6, 0.08, 0.55 + 0.1 * ((i % 3) / 2));
+			else if (byArea && !usePal && areaColors[g.name]) g.color.set(areaColors[g.name]);
 			else if (!pal.length) g.color.setHSL((i * 0.618 + 0.02) % 1, 0.75, 0.6);
 			else {
 				const t = n === 1 ? 0.5 : 0.15 + 0.85 * (i / (n - 1));
@@ -949,7 +1035,7 @@ export class BrainView extends ItemView {
 	// per-point positions for a form: anatomy is precomputed, the rest scatter
 	// each note's dots around the note's anchor
 	private formPositions(form: string): { pos: Float32Array; labels: Label[]; flat: boolean; stat?: string } {
-		if (form === "anatomy" || !LAYOUTS[form]) return { pos: this.anatomyPos!, labels: this.anatomyLabels, flat: false };
+		if (form === "anatomy" || !LAYOUTS[form]) return { pos: this.anatomyPos!, labels: this.plugin.settings.showCounts ? this.anatomyLabels : this.anatomyLabels.map(l => ({ ...l, text: l.text.replace(/ \d+$/, "") })), flat: false };
 		const res = LAYOUTS[form](this.ctx());
 		const n = this.ownerOf.length, pos = new Float32Array(n * 3), rnd = this.pointRand!;
 		const zf = res.flat ? 0.15 : 1;
@@ -964,7 +1050,10 @@ export class BrainView extends ItemView {
 
 	// nerves only make sense on the body, so they show in the anatomy form only
 	private syncNerves() {
-		if (this.nerves) this.nerves.visible = this.plugin.settings.showNerves && this.form === "anatomy";
+		const on = this.plugin.settings.links, body = this.form === "anatomy";
+		if (this.nerves) this.nerves.visible = on && body;
+		if (this.lines) this.lines.visible = on && !body;
+		if (this.nerveHi && !(on && body)) this.nerveHi.visible = false;
 		void this.plugin.saveSettings();
 	}
 
@@ -1004,6 +1093,12 @@ export class BrainView extends ItemView {
 			it.createSpan({ text: String(deg.get(e.id) ?? 0), cls: "mb-count" });
 			it.onclick = () => void this.app.workspace.openLinkText(e.id, "", false);
 		});
+		this.scan.createDiv({ text: "LAST 60 DAYS", cls: "mb-legend-title mb-scan-sub" });
+		const spark = this.scan.createDiv("mb-spark");
+		const day = 86400000, today = Math.floor(Date.now() / day), perDay = new Array<number>(60).fill(0);
+		for (const e of notes) { const k = 59 - (today - Math.floor(e.time / day)); if (k >= 0 && k < 60) perDay[k]++; }
+		const peak = Math.max(1, ...perDay);
+		for (const n of perDay) spark.createDiv("mb-spark-bar").setCssProps({ height: `${Math.max(2, n / peak * 100)}%` });
 		this.scan.createDiv({ text: "INSIGHTS", cls: "mb-legend-title mb-scan-sub" });
 		const lonely = notes.filter(e => !deg.get(e.id)).length;
 		const months = new Map<string, number>();
@@ -1011,7 +1106,11 @@ export class BrainView extends ItemView {
 		const busiest = [...months.entries()].sort((a, b) => b[1] - a[1])[0];
 		const now = new Date(), key = (d: Date) => d.toLocaleDateString(undefined, { year: "numeric", month: "short" });
 		const thisM = months.get(key(now)) ?? 0, lastM = months.get(key(new Date(now.getFullYear(), now.getMonth() - 1, 1))) ?? 0;
+		const sizes = this.groups.map(g => g.count).sort((a, b) => b - a), all = sizes.reduce((a, b) => a + b, 0) || 1;
+		let acc = 0, half = 0; for (const c of sizes) { acc += c; half++; if (acc > all / 2) break; }
+		const topG = this.groups.slice().sort((a, b) => b.count - a.count)[0];
 		for (const line of [
+			topG ? `Most of your thinking goes to ${topG.name} (${Math.round(topG.count / all * 100)}%). Half of everything is in ${half} of ${this.groups.length} areas.` : "",
 			lonely ? `${lonely} note${lonely === 1 ? "" : "s"} with no links` : "Every note is connected.",
 			busiest ? `Busiest month: ${busiest[0]} · ${busiest[1]} notes` : "",
 			`This month: ${thisM} new notes (${thisM >= lastM ? "▲" : "▼"} vs ${lastM} last month)`,
@@ -1040,8 +1139,27 @@ export class BrainView extends ItemView {
 		}
 	}
 
+	// slide between the body (0) and another form (1), with every dot travelling between its two places
+	private blend(v: number) {
+		if (!this.points || !this.anatomyPos) return;
+		const A = this.points.geometry.getAttribute("posA") as THREE.BufferAttribute;
+		const B = this.points.geometry.getAttribute("posB") as THREE.BufferAttribute;
+		if (!this.blendReady) {
+			(A.array as Float32Array).set(this.anatomyPos);
+			(B.array as Float32Array).set(this.formPositions(this.plugin.settings.blendForm).pos);
+			A.needsUpdate = B.needsUpdate = true;
+			for (const fl of this.formLabels) fl.el.remove();
+			this.formLabels = [];
+			this.blendReady = true;
+		}
+		this.form = v < 0.02 ? "anatomy" : "blend";
+		this.syncNerves();
+		this.mix = this.targetMix = v;
+	}
+
 	private applyForm(form: string, instant = false) {
 		if (!this.points || form === this.form) return;
+		this.blendReady = false;
 		this.form = form;
 		this.syncNerves();
 		this.formBtns.forEach((b, id) => b.toggleClass("is-on", id === form));
@@ -1355,9 +1473,77 @@ export class BrainView extends ItemView {
 		this.moveQueued = e;
 	}
 
+	// neurons firing: a note flashes, a spark runs along one of its nerves, the note at the other end flashes and may fire on
+	private updateFiring() {
+		const fire = this.fire, s = this.plugin.settings;
+		if (!fire) return;
+		const on = s.firing && this.form === "anatomy" && this.linkSegs.length > 0 && this.anatomyPos;
+		fire.visible = !!on;
+		if (!on) return;
+		const pos = this.anatomyPos!, P = this.nervePos;
+		const startAt = (e: number, hops: number) => {
+			this.flashes.push({ e, life: 1 });
+			const ls = this.linksOf.get(e);
+			if (ls?.length && this.sparks.length < 260) {
+				const l = ls[Math.floor(Math.random() * ls.length)];
+				this.sparks.push({ l, fwd: this.linkSegs[l].i === e, t: 0, speed: (0.012 + Math.random() * 0.012) * s.firingRate, hops });
+			}
+		};
+		// new firings start at random linked notes; busier at higher rates
+		const starts = Math.random() < 0.35 * s.firingRate ? 1 + (Math.random() < 0.3 ? 1 : 0) : 0;
+		for (let k = 0; k < starts; k++) {
+			const l = this.linkSegs[Math.floor(Math.random() * this.linkSegs.length)];
+			startAt(Math.random() < 0.5 ? l.i : l.j, 0);
+		}
+		const next: typeof this.sparks = [];
+		for (const sp of this.sparks) {
+			sp.t += sp.speed;
+			if (sp.t >= 1) {
+				const L = this.linkSegs[sp.l], end = sp.fwd ? L.j : L.i;
+				if (sp.hops < 4 && Math.random() < 0.6) startAt(end, sp.hops + 1);
+				else this.flashes.push({ e: end, life: 1 });
+			} else next.push(sp);
+		}
+		this.sparks = next;
+		this.flashes = this.flashes.map(f => ({ e: f.e, life: f.life - 0.03 * Math.max(0.5, s.firingRate) })).filter(f => f.life > 0).slice(-150);
+		const g = fire.geometry, PA = g.getAttribute("position") as THREE.BufferAttribute, LA = g.getAttribute("aLife") as THREE.BufferAttribute, CA = g.getAttribute("aColor") as THREE.BufferAttribute;
+		const pa = PA.array as Float32Array, la = LA.array as Float32Array, ca = CA.array as Float32Array;
+		let n = 0;
+		const MAX = la.length;
+		for (const f of this.flashes) {
+			if (n >= MAX) break;
+			const p = this.primaryIdx[f.e], c = this.groups[this.gIdx[f.e]].color;
+			pa[n * 3] = pos[p * 3]; pa[n * 3 + 1] = pos[p * 3 + 1]; pa[n * 3 + 2] = pos[p * 3 + 2];
+			la[n] = f.life * 1.1; ca[n * 3] = c.r; ca[n * 3 + 1] = c.g; ca[n * 3 + 2] = c.b; n++;
+		}
+		for (const sp of this.sparks) {
+			if (n >= MAX) break;
+			const L = this.linkSegs[sp.l], segs = L.b - L.a, tt = sp.fwd ? sp.t : 1 - sp.t;
+			const x = tt * segs, k = Math.min(segs - 1, Math.floor(x)), f = x - k, o = (L.a + k) * 6;
+			for (let d = 0; d < 3; d++) pa[n * 3 + d] = P[o + d] + (P[o + 3 + d] - P[o + d]) * f;
+			la[n] = 0.55; ca[n * 3] = 1; ca[n * 3 + 1] = 0.92; ca[n * 3 + 2] = 0.75; n++;
+		}
+		for (let k = n; k < MAX; k++) la[k] = 0;
+		PA.needsUpdate = LA.needsUpdate = CA.needsUpdate = true;
+	}
+
+	// light up every nerve (link) of the note under the cursor
+	private lightNerves(entry: number) {
+		if (!this.nerveHi) return;
+		const segs = entry >= 0 && this.form === "anatomy" && this.plugin.settings.links ? this.nerveOf.get(entry) : undefined;
+		if (!segs) { this.nerveHi.visible = false; return; }
+		const out: number[] = [];
+		for (const [a, b] of segs) for (let k = a; k < b; k++) for (let d = 0; d < 6; d++) out.push(this.nervePos[k * 6 + d]);
+		this.nerveHi.geometry.dispose();
+		this.nerveHi.geometry = new THREE.BufferGeometry();
+		this.nerveHi.geometry.setAttribute("position", new THREE.Float32BufferAttribute(out, 3));
+		this.nerveHi.visible = true;
+	}
+
 	private hoverAt(e: PointerEvent) {
 		const p = this.pick(e);
 		this.hover = p;
+		this.lightNerves(p < 0 ? -1 : this.ownerOf[p]);
 		if (p < 0) { this.tip.removeClass("is-on"); this.renderer!.domElement.removeClass("is-pointer"); return; }
 		const en = this.entries[this.ownerOf[p]];
 		const part = this.partOf[p];

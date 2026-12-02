@@ -37,6 +37,10 @@ export const FORMS: FormDef[] = [
 	{ id: "stream", name: "Stream", hint: "how much you wrote, stacked" },
 	{ id: "waves", name: "Waves", hint: "a wave per area over time" },
 	{ id: "bars", name: "Bars", hint: "notes per month, stacked by area" },
+	{ id: "blocks", name: "Blocks", hint: "a row per area, similar notes in blocks" },
+	{ id: "radial", name: "Radial", hint: "a spoke per area, newer further out" },
+	{ id: "year", name: "Year", hint: "the last 12 months around a ring" },
+	{ id: "share", name: "Share", hint: "where most of your thinking goes" },
 	{ id: "folders", name: "Folders", hint: "boxes sized by folder" },
 	{ id: "calendar", name: "Calendar", hint: "every day you wrote" },
 	{ id: "clock", name: "Clock", hint: "what hour you write" },
@@ -427,6 +431,91 @@ function bars(ctx: Ctx): LayoutResult {
 	return res;
 }
 
+// a row per group; inside it, similar notes gather into blocks along the row
+function blocks(ctx: Ctx): LayoutResult {
+	const res = result(ctx.entries.length, true);
+	const G = ctx.groups.length, W = 6, dy = Math.min(0.36, 4.2 / G), BINS = 10;
+	const x0 = -W / 2, y0 = (G - 1) * dy / 2;
+	const keys = ctx.entries.map((_, i) => `${ctx.gi[i]}:${Math.min(BINS - 1, Math.floor(ctx.u[i][0] * BINS))}`);
+	const counts = new Map<string, number>(); keys.forEach(k => counts.set(k, (counts.get(k) ?? 0) + 1));
+	const maxN = Math.max(...counts.values());
+	const cell = Math.min(W / BINS, dy) * 0.46;
+	const off = packCells(keys, (_, n) => cell * Math.sqrt(n / maxN) + cell * 0.12);
+	ctx.entries.forEach((_, i) => {
+		const b = Math.min(BINS - 1, Math.floor(ctx.u[i][0] * BINS));
+		res.anchor.set([x0 + (b + 0.5) * W / BINS + off[i][0], y0 - ctx.gi[i] * dy + off[i][1], 0], i * 3);
+		res.spread[i] = cell * 0.2;
+	});
+	ctx.groups.forEach((g, i) => res.labels.push({ text: g.name, p: [x0 - 0.15, y0 - i * dy, 0], kind: "axis" }));
+	return res;
+}
+
+// a spoke per group; older notes near the centre, newer further out
+function radial(ctx: Ctx): LayoutResult {
+	const res = result(ctx.entries.length, true);
+	const G = ctx.groups.length;
+	ctx.entries.forEach((e, i) => {
+		const a = (ctx.gi[i] / G) * Math.PI * 2 - Math.PI / 2 + (ctx.u[i][0] - 0.5) * (Math.PI * 2 / G) * 0.35;
+		const r = 0.35 + tNorm(ctx, e.time) * 1.75;
+		res.anchor.set([Math.cos(a) * r, Math.sin(a) * r, 0], i * 3);
+		res.spread[i] = 0.02;
+	});
+	ctx.groups.forEach((g, k) => {
+		const a = (k / G) * Math.PI * 2 - Math.PI / 2;
+		res.labels.push({ text: g.name, p: [Math.cos(a) * 2.3, Math.sin(a) * 2.3, 0], kind: "group" });
+	});
+	res.stat = "Older notes sit near the centre; the newest are on the outside.";
+	return res;
+}
+
+// the last 12 months around a ring: one slice per month, day 1 inside to day 31 outside; anything older sits in the middle
+function year(ctx: Ctx): LayoutResult {
+	const res = result(ctx.entries.length, true);
+	const now = new Date(ctx.tMax), endKey = now.getFullYear() * 12 + now.getMonth();
+	let inYear = 0;
+	ctx.entries.forEach((e, i) => {
+		const d = new Date(e.time), k = endKey - (d.getFullYear() * 12 + d.getMonth());
+		if (k < 0 || k > 11) {
+			const a = ctx.u[i][0] * Math.PI * 2, r = 0.45 * Math.sqrt(ctx.u[i][1]);
+			res.anchor.set([Math.cos(a) * r, Math.sin(a) * r, 0], i * 3); res.spread[i] = 0.01; return;
+		}
+		inYear++;
+		const slot = 11 - k, a = Math.PI / 2 - (slot + 0.15 + ctx.u[i][0] * 0.7) / 12 * Math.PI * 2;
+		const r = 0.7 + (d.getDate() / 31) * 1.4;
+		res.anchor.set([Math.cos(a) * r, Math.sin(a) * r, 0], i * 3);
+		res.spread[i] = 0.025;
+	});
+	for (let slot = 0; slot < 12; slot++) {
+		const mk = endKey - 11 + slot, a = Math.PI / 2 - (slot + 0.5) / 12 * Math.PI * 2;
+		res.labels.push({ text: `${MONTHS[((mk % 12) + 12) % 12]} ${String(Math.floor(mk / 12)).slice(2)}`, p: [Math.cos(a) * 2.35, Math.sin(a) * 2.35, 0], kind: "axis" });
+	}
+	res.stat = `${inYear} notes in the last 12 months; older ones gather in the middle.`;
+	return res;
+}
+
+// horizontal bars, biggest share first: where does most of your thinking go?
+function share(ctx: Ctx): LayoutResult {
+	const res = result(ctx.entries.length, true);
+	const G = ctx.groups.length, tot = ctx.entries.length || 1;
+	const order = ctx.groups.map((g, i) => i).sort((a, b) => ctx.groups[b].count - ctx.groups[a].count);
+	const rowOf = new Map(order.map((g, r) => [g, r]));
+	const W = 5.5, dy = Math.min(0.34, 4 / G), x0 = -W / 2 + 0.6, y0 = (G - 1) * dy / 2;
+	const top = ctx.groups[order[0]]?.count || 1;
+	ctx.entries.forEach((_, i) => {
+		const g = ctx.gi[i], row = rowOf.get(g)!, len = ctx.groups[g].count / top * W;
+		res.anchor.set([x0 + ctx.u[i][0] * len, y0 - row * dy + (ctx.u[i][1] - 0.5) * dy * 0.6, 0], i * 3);
+		res.spread[i] = dy * 0.08;
+	});
+	let acc = 0, half = 0;
+	order.forEach((g, r) => {
+		const pct = Math.round(ctx.groups[g].count / tot * 100);
+		acc += ctx.groups[g].count; if (!half && acc > tot / 2) half = r + 1;
+		res.labels.push({ text: `${ctx.groups[g].name} · ${pct}%`, p: [x0 - 0.15, y0 - r * dy, 0], kind: "axis" });
+	});
+	res.stat = `More than half of what is shown is in the first ${half} of ${G}.`;
+	return res;
+}
+
 export const LAYOUTS: Record<string, (ctx: Ctx) => LayoutResult> = {
-	galaxy, spheres, clusters, shells, wheel, ribbon, lifelines, stream, waves, bars, folders, calendar, clock,
+	galaxy, spheres, clusters, shells, wheel, ribbon, lifelines, stream, waves, bars, blocks, radial, year, share, folders, calendar, clock,
 };

@@ -26,6 +26,12 @@ A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen
 - **Recent changes.** A live list of the notes you edited last, with their area colour. Click to open.
 - **Hover preview.** Hovering a note shows its first couple of lines.
 - **More ways to group.** By area, by folder, by *what it is* (the note's `type` property) or by month.
+- **Neurons firing.** Notes flash and sparks run along their nerves to the notes they link to, which can fire on in a chain, like a living brain. A speed slider and an on/off switch.
+- **Links are the nervous system.** One *Links* switch: in the body your links are nerves; in other forms, straight lines. Hover a note to light up all of its nerves.
+- **Arrangement.** Slide between the body and any other form (*Blend into*), with every dot travelling between its two places.
+- **Colour modes.** Areas, Spectrum or Quiet; a body glow colour; counts on labels on or off; a starfield behind it all.
+- **Four more forms.** **Blocks** (a row per area, similar notes in blocks), **Radial** (a spoke per area, newer further out), **Year** (the last 12 months around a ring) and **Share** (where most of your thinking goes, with percentages).
+- **Brain scan extras.** Where most of your thinking goes, and a sparkline of the last 60 days.
 - **Two new forms.** **Waves**: one smooth wave per area over time. **Bars**: notes per month, stacked by area.
 - Keeps every Brainiac form: Galaxy, Spheres, Clusters, Shells, Wheel, Ribbon, Lifelines, Stream, Folders, Calendar, Clock, plus the timeline and search.
 
