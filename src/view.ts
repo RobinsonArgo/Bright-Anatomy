@@ -100,8 +100,8 @@ void main() {
 	gl_Position = projectionMatrix * modelViewMatrix * vec4(mix(posA, posB, uMix), 1.0);
 }`;
 const LINE_FRAG = `
-varying float vA; uniform vec3 uColor;
-void main() { if (vA < 0.5) discard; gl_FragColor = vec4(uColor * 0.07, 0.07); }`;
+varying float vA; uniform vec3 uColor; uniform float uBright;
+void main() { if (vA < 0.5) discard; gl_FragColor = vec4(uColor * uBright, uBright); }`;
 
 interface Group { name: string; count: number; dots: number; color: THREE.Color }
 
@@ -350,7 +350,6 @@ export class BrainView extends ItemView {
 		lc.createEl("option", { text: "Nerves (gold)", value: "nerve" });
 		lc.value = s.linkColors;
 		lc.onchange = () => { s.linkColors = lc.value as "area" | "blood" | "nerve"; void this.plugin.saveSettings(); void this.build(false); };
-		range("Connection brightness", 0.005, 0.25, 0.005, () => s.nerveBrightness, v => { s.nerveBrightness = v; if (this.nerves) (this.nerves.material as THREE.LineBasicMaterial).opacity = v; });
 
 		section("CAMERA");
 		const fr = row("Framing").createEl("select");
@@ -387,6 +386,11 @@ export class BrainView extends ItemView {
 		range("Dot brightness", 0.3, 2, 0.05, () => s.dotBrightness, v => { s.dotBrightness = v; this.recolor(); });
 		range("Dot saturation", 0, 1.6, 0.05, () => s.dotSaturation, v => { s.dotSaturation = v; this.recolor(); });
 		check("Links", () => s.links, v => { s.links = v; this.syncNerves(); });
+		range("Link brightness", 0.005, 0.6, 0.005, () => s.nerveBrightness, v => {
+			s.nerveBrightness = v;
+			if (this.nerves) (this.nerves.material as THREE.LineBasicMaterial).opacity = v;
+			if (this.lineMat) this.lineMat.uniforms.uBright.value = Math.min(0.5, v * 1.6);
+		});
 		check("Neurons firing", () => s.firing, v => { s.firing = v; });
 		range("Firing speed", 0.2, 3, 0.1, () => s.firingRate, v => { s.firingRate = v; });
 		check("Starfield", () => s.starfield, v => { s.starfield = v; });
@@ -830,7 +834,7 @@ export class BrainView extends ItemView {
 		lgeo.setAttribute("birth", new THREE.Float32BufferAttribute(lBirth, 1));
 		this.lineMat = new THREE.ShaderMaterial({
 			vertexShader: LINE_VERT, fragmentShader: LINE_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-			uniforms: { uMix: { value: this.mix }, uTime: { value: this.time + 0.001 }, uColor: { value: new THREE.Color(0xbfd4ff) } },
+			uniforms: { uMix: { value: this.mix }, uTime: { value: this.time + 0.001 }, uColor: { value: new THREE.Color(0xbfd4ff) }, uBright: { value: Math.min(0.5, s.nerveBrightness * 1.6) } },
 		});
 		this.lines = new THREE.LineSegments(lgeo, this.lineMat);
 		this.lines.frustumCulled = false;

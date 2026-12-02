@@ -106,8 +106,8 @@
 .mb-root .mb-tl-btn.is-on { background: rgba(90, 140, 230, 0.35); color: #fff; }
 /* body glow swatches */
 .mb-swatches { display: flex; gap: 5px; flex-wrap: wrap; }
-.mb-swatch { width: 16px; height: 16px; min-width: 0; padding: 0; border-radius: 50%; background: var(--sw); border: 2px solid transparent; }
-.mb-swatch.is-on { border-color: #fff; }
+.mb-root .mb-panel .mb-swatch { width: 16px; height: 16px; min-width: 0; padding: 0; border-radius: 50%; background: var(--sw) !important; border: 2px solid transparent; box-shadow: none; }
+.mb-root .mb-panel .mb-swatch.is-on { border-color: #fff; }
 /* brain scan sparkline */
 .mb-spark { display: flex; align-items: flex-end; gap: 1px; height: 34px; }
 .mb-spark-bar { flex: 1; background: rgba(140, 190, 255, 0.75); border-radius: 1px; }
