@@ -19,7 +19,7 @@ export default class BrainiacPlugin extends Plugin {
 		this.layoutCache = data.layoutCache ?? { engine: "", u: {}, g: {} };
 		this.addSettingTab(new AreasTab(this.app, this));
 		this.registerView(VIEW_TYPE, leaf => new BrainView(leaf, this));
-		this.addRibbonIcon("brain-circuit", "Open Brainiac Anatomy", () => { void this.activate(); });
+		this.addRibbonIcon("brain-circuit", "Open Bright Anatomy", () => { void this.activate(); });
 		this.addCommand({ id: "open", name: "Open brain view", callback: () => { void this.activate(); } });
 	}
 

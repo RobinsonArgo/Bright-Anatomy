@@ -1,6 +1,6 @@
-<p align="center"><img src="assets/logo.png" width="160" alt="Brainiac Anatomy logo"></p>
+<p align="center"><img src="assets/logo.png" width="160" alt="Bright Anatomy logo"></p>
 
-<h1 align="center">Brainiac Anatomy</h1>
+<h1 align="center">Bright Anatomy</h1>
 
 <p align="center">Your Obsidian vault as a glowing 3D brain and body.</p>
 
@@ -29,7 +29,7 @@ A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen
 
 ## Setting up your areas
 
-**Settings → Brainiac Anatomy** has two boxes:
+**Settings → Bright Anatomy** has two boxes:
 
 - **Areas**, one per line: `Name | #colour | brain or body`. The order is the order in the brain and in the side panel.
 - **Rules**, one per line: `text in a note's path => Area`. The first match wins; `=> Other` catches the rest.
@@ -53,9 +53,9 @@ The defaults are generic (School, Reading, Learning, Projects, Plans & Money, Da
 
 ## Install
 
-With [BRAT](https://github.com/TfTHacker/obsidian42-brat): **Add beta plugin** → `RobinsonArgo/brainiac-anatomy`. BRAT installs it and keeps it updated.
+With [BRAT](https://github.com/TfTHacker/obsidian42-brat): **Add beta plugin** → `RobinsonArgo/Bright-Anatomy`. BRAT installs it and keeps it updated.
 
-Manually: download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/RobinsonArgo/brainiac-anatomy/releases/latest) into `<vault>/.obsidian/plugins/brainiac-anatomy/`, then enable **Brainiac Anatomy** under Community plugins.
+Manually: download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/RobinsonArgo/Bright-Anatomy/releases/latest) into `<vault>/.obsidian/plugins/bright-anatomy/`, then enable **Bright Anatomy** under Community plugins.
 
 Open it from the brain icon in the ribbon or with the **Open brain view** command. View settings are in the ☰ panel inside the view.
 

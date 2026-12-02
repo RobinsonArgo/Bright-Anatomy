@@ -9,7 +9,7 @@ import { FORMS, LAYOUTS, Ctx, Label } from "./layouts";
 import { Entry, collectNotes, collectChats, tfidfVectors, ollamaVectors, layout, parseAreas } from "./data";
 import { regionByName, outlinePoints, bodyPoints, rng, Vec3, Region, cortexPool, Snapper, partitionPool, RIBS, VERTEBRAE, vertebraCenter, vertebraPoint, vertT, spinePoint, ribPoint, vesselPaths } from "./shape";
 
-export const VIEW_TYPE = "brainiac-anatomy-view";
+export const VIEW_TYPE = "bright-anatomy-view";
 
 // background colour themes, as in mindcorpus
 const THEMES: Record<string, number> = { Original: 0x000000, Pine: 0x0a1810, Plum: 0x170c1c, Embers: 0x1a0b08, Ice: 0x06111f, Synthwave: 0x170a29, Aurora: 0x04161a, Classic: 0x0d0d10 };
