@@ -1,0 +1,88 @@
+.workspace-leaf-content .mb-root { position: relative; padding: 0; overflow: hidden; background: #000; color: #d7dbe4; font-size: 12px; }
+.mb-root .mb-canvas { position: absolute; inset: 0; }
+.mb-root .mb-canvas canvas { width: 100%; height: 100%; display: block; }
+.mb-root .mb-labels { position: absolute; inset: 0; pointer-events: none; }
+.mb-root .mb-label { position: absolute; left: 0; top: 0; padding: 2px 7px; border: 1px solid rgba(255,255,255,.25); border-radius: 4px; background: rgba(10,12,18,.7); font-size: 11px; white-space: nowrap; transition: opacity .2s; }
+.mb-root .mb-top { position: absolute; top: 12px; left: 12px; display: flex; flex-direction: column; gap: 6px; }
+.mb-root .mb-search { width: 220px; background: rgba(20,22,30,.85); border: 1px solid rgba(255,255,255,.12); color: #e6e9ef; }
+.mb-root .mb-status { color: #8b93a5; font-size: 11px; }
+.mb-root .mb-status a { color: #9cc4ff; cursor: pointer; }
+.mb-root .mb-panel-toggle { position: absolute; top: 12px; right: 12px; z-index: 3; background: rgba(20,22,30,.85); color: #d7dbe4; }
+.mb-root .mb-panel { position: absolute; top: 48px; right: 12px; width: 230px; max-height: calc(100% - 140px); overflow-y: auto; padding: 10px 12px; background: rgba(14,16,22,.92); border: 1px solid rgba(255,255,255,.08); border-radius: 8px; display: none; z-index: 3; }
+.mb-root .mb-panel.is-open { display: block; }
+.mb-root .mb-sec { margin: 10px 0 6px; font-size: 10px; letter-spacing: .12em; color: #7c8496; }
+.mb-root .mb-sec:first-child { margin-top: 0; }
+.mb-root .mb-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }
+.mb-root .mb-row input[type=range] { width: 110px; }
+.mb-root .mb-row select { max-width: 130px; }
+.mb-root .mb-seg { padding: 2px 8px; font-size: 11px; }
+.mb-root .mb-seg.is-on { background: var(--interactive-accent); color: var(--text-on-accent); }
+.mb-root .mb-rebuild { width: 100%; margin-top: 8px; }
+.mb-root .mb-bottom { position: absolute; left: 12px; right: 12px; bottom: 10px; pointer-events: none; }
+.mb-root .mb-timeline { display: flex; align-items: center; gap: 8px; pointer-events: auto; max-width: 520px; }
+.mb-root .mb-play { padding: 2px 10px; background: rgba(20,22,30,.85); color: #d7dbe4; }
+.mb-root .mb-slider { flex: 1; }
+.mb-root .mb-date { min-width: 96px; color: #9aa2b4; font-variant-numeric: tabular-nums; }
+.mb-root .mb-legend { margin-top: 8px; pointer-events: auto; }
+.mb-root .mb-legend-title { font-size: 10px; letter-spacing: .12em; color: #7c8496; margin-bottom: 4px; }
+.mb-root .mb-legend-items { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.mb-root .mb-legend-item { cursor: pointer; opacity: .85; display: flex; align-items: center; gap: 5px; }
+.mb-root .mb-legend-item:hover, .mb-root .mb-legend-item.is-on { opacity: 1; color: #fff; }
+.mb-root .mb-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+.mb-root .mb-count { color: #7c8496; }
+.mb-root .mb-tip { position: absolute; left: 0; top: 0; max-width: 300px; padding: 6px 9px; background: rgba(12,14,20,.95); border: 1px solid rgba(255,255,255,.12); border-radius: 6px; pointer-events: none; opacity: 0; z-index: 4; }
+.mb-root .mb-tip.is-on { opacity: 1; }
+.mb-root .mb-tip-title { color: #fff; font-weight: 600; }
+.mb-root .mb-tip-meta { color: #8b93a5; font-size: 11px; margin-top: 2px; }
+.mb-root .mb-stat { color: #b9c0cf; font-size: 11px; max-width: 360px; }
+.mb-root .mb-tl-btn { align-self: flex-start; padding: 2px 10px; font-size: 11px; background: rgba(20,22,30,.85); color: #d7dbe4; }
+.mb-root .mb-forms { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin-bottom: 6px; }
+.mb-root .mb-forms .mb-seg { width: 100%; }
+.mb-root .mb-label-axis { border: none; background: transparent; color: #8b93a5; font-size: 10px; padding: 0 4px; }
+.mb-root .mb-label-group { pointer-events: auto; cursor: pointer; }
+.mb-root .mb-label-group:hover { border-color: rgba(255,255,255,.6); color: #fff; }
+.mb-root .mb-side { position: absolute; top: 130px; width: 320px; max-height: calc(100% - 230px); overflow-y: auto; padding: 10px 12px; background: rgba(14,16,22,.94); border: 1px solid rgba(255,255,255,.08); border-radius: 8px; display: none; z-index: 2; }
+.mb-root .mb-side.is-open { display: block; }
+.mb-root .mb-side-left { left: 12px; }
+.mb-root .mb-side-right { right: 12px; top: 48px; }
+.mb-root .mb-hub-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.mb-root .mb-hub-title { font-size: 15px; font-weight: 600; color: #fff; }
+.mb-root .mb-hub-close { padding: 0 8px; background: transparent; color: #8b93a5; box-shadow: none; }
+.mb-root .mb-hub-meta { color: #8b93a5; font-size: 11px; margin: 4px 0; }
+.mb-root .mb-hub-meta a { color: #9cc4ff; cursor: pointer; }
+.mb-root .mb-hub-list { margin-top: 6px; }
+.mb-root .mb-hub-item { padding: 5px 6px; border-radius: 4px; cursor: pointer; }
+.mb-root .mb-hub-item:hover { background: rgba(255,255,255,.06); }
+.mb-root .mb-hub-name { color: #e2e6ee; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-root .mb-hub-sub { color: #7c8496; font-size: 10px; }
+.mb-root .mb-tl-canvas { display: block; margin: 8px 0 4px; cursor: pointer; }
+.mb-root .mb-tl-key { font-size: 10px; }
+.mb-root .mb-canvas canvas { touch-action: none; }
+.mb-root .mb-canvas canvas.is-pointer { cursor: pointer; }
+
+/* Brainiac Anatomy: "Areas of your life" panel on the left */
+.mb-areas { position: absolute; top: 120px; left: 12px; z-index: 5; width: 210px; padding: 10px 12px; border-radius: 10px;
+  background: rgba(10, 14, 24, 0.72); border: 1px solid rgba(255, 255, 255, 0.08); backdrop-filter: blur(6px); font-size: 12px; }
+.mb-areas .mb-legend-title { letter-spacing: 0.12em; font-size: 10px; opacity: 0.7; margin-bottom: 6px; }
+.mb-areas .mb-legend-items { display: flex; flex-direction: column; gap: 2px; }
+.mb-areas .mb-legend-item { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: 6px; cursor: pointer; }
+.mb-areas .mb-legend-item:hover, .mb-areas .mb-legend-item.is-on { background: rgba(255, 255, 255, 0.08); }
+.mb-areas .mb-count { margin-left: auto; opacity: 0.6; }
+.mb-legend-hint { margin-top: 8px; font-size: 10px; opacity: 0.55; line-height: 1.4; }
+.mb-show-all { width: 100%; margin-top: 8px; font-size: 11px; }
+.mb-labels.is-hidden { display: none; }
+
+/* recent changes: a live log of the newest edits */
+.mb-activity { position: absolute; left: 12px; bottom: 64px; z-index: 5; width: 210px; padding: 10px 12px; border-radius: 10px;
+	background: rgba(12, 14, 20, 0.78); border: 1px solid rgba(255, 255, 255, 0.1); font-size: 12px; backdrop-filter: blur(6px); }
+.mb-activity.is-hidden { display: none; }
+.mb-activity .mb-legend-title { letter-spacing: 0.12em; font-size: 10px; opacity: 0.7; margin-bottom: 6px; }
+.mb-act-item { display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: 6px; cursor: pointer; }
+.mb-act-item:hover { background: rgba(255, 255, 255, 0.08); }
+.mb-act-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mb-act-item .mb-count { margin-left: auto; opacity: 0.6; white-space: nowrap; }
+.mb-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; }
+.mb-root .mb-tip-preview { margin-top: 5px; font-size: 11.5px; line-height: 1.4; opacity: 0.82; }
+
+/* settings tab: area and rule editors */
+.mb-settings-text { width: 100%; font-family: var(--font-monospace); }

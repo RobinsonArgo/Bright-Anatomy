@@ -1,0 +1,64 @@
+import { App, PluginSettingTab, Setting, Plugin } from "obsidian";
+import { BrainView, VIEW_TYPE } from "./view";
+import { BrainSettings, DEFAULT_SETTINGS } from "./data";
+
+interface LayoutCache { engine: string; u: Record<string, number[]>; g?: Record<string, number[]>; grp?: Record<string, string> }
+
+export default class BrainiacPlugin extends Plugin {
+	settings: BrainSettings = { ...DEFAULT_SETTINGS };
+	layoutCache: LayoutCache = { engine: "", u: {}, g: {} };
+
+	async onload() {
+		const data = ((await this.loadData()) ?? {}) as { settings?: Partial<BrainSettings>; layoutCache?: LayoutCache };
+		this.settings = { ...DEFAULT_SETTINGS, ...(data.settings ?? {}) };
+		if ((data.settings?.rulesVersion ?? 0) < DEFAULT_SETTINGS.rulesVersion) {
+			this.settings.areaRules = DEFAULT_SETTINGS.areaRules;
+			this.settings.areas = DEFAULT_SETTINGS.areas;
+			this.settings.rulesVersion = DEFAULT_SETTINGS.rulesVersion;
+		}
+		this.layoutCache = data.layoutCache ?? { engine: "", u: {}, g: {} };
+		this.addSettingTab(new AreasTab(this.app, this));
+		this.registerView(VIEW_TYPE, leaf => new BrainView(leaf, this));
+		this.addRibbonIcon("brain-circuit", "Open Brainiac Anatomy", () => { void this.activate(); });
+		this.addCommand({ id: "open", name: "Open brain view", callback: () => { void this.activate(); } });
+	}
+
+	async activate() {
+		const ws = this.app.workspace;
+		let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
+		if (!leaf) {
+			leaf = ws.getLeaf("tab");
+			await leaf.setViewState({ type: VIEW_TYPE, active: true });
+		}
+		await ws.revealLeaf(leaf);
+	}
+
+	async saveSettings() {
+		await this.saveData({ settings: this.settings, layoutCache: this.layoutCache });
+	}
+}
+
+// edit the areas of life and the rules that sort notes into them
+class AreasTab extends PluginSettingTab {
+	constructor(app: App, private plugin: BrainiacPlugin) { super(app, plugin); }
+	display() {
+		const el = this.containerEl;
+		el.empty();
+		new Setting(el).setName("Areas of your life").setHeading();
+		const area = (name: string, desc: string, key: "areas" | "areaRules", rows: number) => {
+			new Setting(el).setName(name).setDesc(desc).addTextArea(t => {
+				t.setValue(this.plugin.settings[key]).onChange(async v => { this.plugin.settings[key] = v; await this.plugin.saveSettings(); });
+				t.inputEl.rows = rows; t.inputEl.addClass("mb-settings-text");
+			});
+		};
+		area("Areas", "One per line: Name | #colour | brain or body. The order here is the order in the brain and the side panel; body areas sit on the ribs, top to bottom.", "areas", 12);
+		area("Rules", "One per line: text in a note's path => Area. The first rule that matches wins; a rule with nothing before => catches everything else.", "areaRules", 16);
+		new Setting(el).setName("Reset to the default areas").addButton(b => b.setButtonText("Reset").onClick(async () => {
+			this.plugin.settings.areas = DEFAULT_SETTINGS.areas;
+			this.plugin.settings.areaRules = DEFAULT_SETTINGS.areaRules;
+			await this.plugin.saveSettings();
+			this.display();
+		}));
+		el.createEl("p", { text: "Reopen the brain view, or press rebuild layout, after editing.", cls: "setting-item-description" });
+	}
+}
