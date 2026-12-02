@@ -7,7 +7,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import type BrainiacPlugin from "./main";
 import { FORMS, LAYOUTS, Ctx, Label } from "./layouts";
 import { Entry, collectNotes, collectChats, tfidfVectors, ollamaVectors, layout, parseAreas } from "./data";
-import { regionByName, outlinePoints, bodyPoints, rng, Vec3, Region, cortexPool, Snapper, partitionPool, RIBS, VERTEBRAE, vertebraCenter, vertebraPoint, vertT, spinePoint, ribPoint, vesselPaths } from "./shape";
+import { regionByName, outlinePoints, bodyPoints, rng, Vec3, Region, cortexPool, Snapper, partitionPool, RIBS, VERTEBRAE, vertebraCenter, vertebraPoint, vertT, spinePoint, ribPoint } from "./shape";
 
 export const VIEW_TYPE = "bright-anatomy-view";
 
@@ -102,7 +102,8 @@ export class BrainView extends ItemView {
 	private actTimer = 0;
 	private deg = new Map<string, number>();
 	private site: ({ kind: "spine"; v: number } | { kind: "rib"; i: number; side: number; s: number } | { kind: "brain" | "other" })[] = [];
-	private vessels?: THREE.LineSegments;
+	private menuPanel!: HTMLElement;
+	private scanBtn!: HTMLElement;
 	private bigMonth!: HTMLElement;
 	private scan!: HTMLElement;
 	private preview = new Map<string, string>();
@@ -188,6 +189,13 @@ export class BrainView extends ItemView {
 		this.searchEl.addEventListener("input", () => { this.focusGroup = null; this.focusMonth = null; this.drawTrail(); this.renderHub(); this.applyFocus(); });
 		this.statusEl = top.createDiv("mb-status");
 		this.statEl = top.createDiv("mb-stat");
+		this.scanBtn = top.createEl("button", { text: "Brain scan", cls: "mb-tl-btn" });
+		this.scanBtn.onclick = () => {
+			const st = this.plugin.settings;
+			st.showScan = !st.showScan; void this.plugin.saveSettings();
+			if (st.showScan) this.menuPanel?.removeClass("is-open");
+			this.renderScan();
+		};
 		const tlBtn = top.createEl("button", { text: "When you wrote", cls: "mb-tl-btn" });
 		tlBtn.onclick = () => { this.tlPanel.toggleClass("is-open", !this.tlPanel.hasClass("is-open")); this.renderTimeline(); };
 		this.tlPanel = root.createDiv("mb-side mb-side-left");
@@ -244,7 +252,11 @@ export class BrainView extends ItemView {
 		const s = this.plugin.settings;
 		const toggle = root.createEl("button", { text: "☰", cls: "mb-panel-toggle" });
 		const panel = root.createDiv("mb-panel");
-		toggle.onclick = () => panel.toggleClass("is-open", !panel.hasClass("is-open"));
+		this.menuPanel = panel;
+		toggle.onclick = () => {
+			panel.toggleClass("is-open", !panel.hasClass("is-open"));
+			if (panel.hasClass("is-open") && this.plugin.settings.showScan) { this.plugin.settings.showScan = false; void this.plugin.saveSettings(); this.renderScan(); }
+		};
 
 		const section = (t: string) => panel.createDiv({ text: t, cls: "mb-sec" });
 		const row = (label: string) => { const r = panel.createDiv("mb-row"); r.createSpan({ text: label }); return r; };
@@ -295,9 +307,12 @@ export class BrainView extends ItemView {
 		ns.createEl("option", { text: "Body outline", value: "outline" });
 		ns.value = s.nerveStyle;
 		ns.onchange = () => { s.nerveStyle = ns.value as "nerves" | "outline"; void this.plugin.saveSettings(); void this.build(false); };
-		check("Blood vessels", () => s.showVessels, v => { s.showVessels = v; this.syncNerves(); });
-		range("Vessel brightness", 0.02, 0.6, 0.01, () => s.vesselBrightness, v => { s.vesselBrightness = v; if (this.vessels) (this.vessels.material as THREE.LineBasicMaterial).opacity = v; });
-		check("Brain scan", () => s.showScan, v => { s.showScan = v; this.renderScan(); });
+		const lc = row("Link colours").createEl("select");
+		lc.createEl("option", { text: "Area colours", value: "area" });
+		lc.createEl("option", { text: "Blood (arteries to veins)", value: "blood" });
+		lc.createEl("option", { text: "Nerves (gold)", value: "nerve" });
+		lc.value = s.linkColors;
+		lc.onchange = () => { s.linkColors = lc.value as "area" | "blood" | "nerve"; void this.plugin.saveSettings(); void this.build(false); };
 		range("Connection brightness", 0.005, 0.25, 0.005, () => s.nerveBrightness, v => { s.nerveBrightness = v; if (this.nerves) (this.nerves.material as THREE.LineBasicMaterial).opacity = v; });
 
 		section("CAMERA");
@@ -505,13 +520,13 @@ export class BrainView extends ItemView {
 	}
 
 	private disposeScene() {
-		for (const o of [this.points, this.dust, this.body, this.lines, this.nerves, this.vessels]) {
+		for (const o of [this.points, this.dust, this.body, this.lines, this.nerves]) {
 			if (!o) continue;
 			this.world.remove(o);
 			o.geometry.dispose();
 			(o.material as THREE.Material).dispose();
 		}
-		this.points = this.dust = this.body = this.lines = this.nerves = this.vessels = undefined;
+		this.points = this.dust = this.body = this.lines = this.nerves = undefined;
 		this.bodyMat = undefined;
 	}
 
@@ -807,6 +822,7 @@ export class BrainView extends ItemView {
 				return [...A.pts, ...cord, ...B.pts.slice().reverse()];
 			};
 			const tmpCurve = new THREE.CatmullRomCurve3();
+			const ARTERY = new THREE.Color("#ff3048"), VEIN = new THREE.Color("#3a6dff"), NERVE = new THREE.Color("#ffd98a");
 			entries.forEach((e, i) => {
 				for (const l of e.links) {
 					const j = idIndex.get(l);
@@ -817,7 +833,9 @@ export class BrainView extends ItemView {
 					const pi = prim[i], pj = prim[j];
 					const p = [posA[pi * 3], posA[pi * 3 + 1], posA[pi * 3 + 2]], q = [posA[pj * 3], posA[pj * 3 + 1], posA[pj * 3 + 2]];
 					const rr = rng(hashCode(key));
-					const ca = this.groups[this.gIdx[i]].color, cb = this.groups[this.gIdx[j]].color;
+					// area colours, or every link as a blood vessel (red artery fading to a blue vein), or a gold nerve
+					const ca = s.linkColors === "blood" ? ARTERY : s.linkColors === "nerve" ? NERVE : this.groups[this.gIdx[i]].color;
+					const cb = s.linkColors === "blood" ? VEIN : s.linkColors === "nerve" ? NERVE : this.groups[this.gIdx[j]].color;
 					const route = s.nerveStyle === "nerves" ? nervePath(i, j, p, q, rr) : null;
 					let pts: number[][];
 					if (route) {
@@ -830,7 +848,8 @@ export class BrainView extends ItemView {
 						if (Math.hypot(dp[0], dp[1]) < 0.12) dp = dq;
 						if (Math.hypot(dq[0], dq[1]) < 0.12) dq = dp;
 						if (Math.hypot(dp[0], dp[1]) < 0.12) { const an = rr() * Math.PI * 2; dp = dq = [Math.cos(an), Math.sin(an)]; }
-						const f1 = 0.75 + rr() * 0.4, f2 = 0.75 + rr() * 0.4;
+						const bb = this.site[i].kind === "brain" && this.site[j].kind === "brain";
+						const f1 = bb ? 0.45 + rr() * 0.35 : 0.7 + rr() * 0.3, f2 = bb ? 0.45 + rr() * 0.35 : 0.7 + rr() * 0.3;
 						const m1 = [p[0] + (q[0] - p[0]) / 3, p[1] + (q[1] - p[1]) / 3, 0], m2 = [p[0] + (q[0] - p[0]) * 2 / 3, p[1] + (q[1] - p[1]) * 2 / 3, 0];
 						const c1 = toSkin(m1, dp[0] * 0.7 + dq[0] * 0.3, dp[1] * 0.7 + dq[1] * 0.3, f1);
 						const c2 = toSkin(m2, dp[0] * 0.3 + dq[0] * 0.7, dp[1] * 0.3 + dq[1] * 0.7, f2);
@@ -857,21 +876,6 @@ export class BrainView extends ItemView {
 			this.nerves.visible = false;
 			this.world.add(this.nerves);
 
-			// blood vessels: red arteries and blue veins
-			const vs = vesselPaths(), vP: number[] = [], vC: number[] = [];
-			const red = new THREE.Color("#ff3048"), blue = new THREE.Color("#3a6dff");
-			for (const [paths, col] of [[vs.arteries, red], [vs.veins, blue]] as [Vec3[][], THREE.Color][]) for (const path of paths) {
-				const curve = new THREE.CatmullRomCurve3(path.map(v => new THREE.Vector3(v[0], v[1], v[2])));
-				const pts = curve.getPoints(path.length * 4);
-				for (let k = 1; k < pts.length; k++) { vP.push(pts[k - 1].x, pts[k - 1].y, pts[k - 1].z, pts[k].x, pts[k].y, pts[k].z); vC.push(col.r, col.g, col.b, col.r, col.g, col.b); }
-			}
-			const vgeo = new THREE.BufferGeometry();
-			vgeo.setAttribute("position", new THREE.Float32BufferAttribute(vP, 3));
-			vgeo.setAttribute("color", new THREE.Float32BufferAttribute(vC, 3));
-			this.vessels = new THREE.LineSegments(vgeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: s.vesselBrightness, depthWrite: false, blending: THREE.AdditiveBlending }));
-			this.vessels.frustumCulled = false;
-			this.vessels.visible = false;
-			this.world.add(this.vessels);
 		}
 		this.form = "";
 		this.applyForm(s.layout in LAYOUTS || s.layout === "anatomy" ? s.layout : "anatomy", true);
@@ -961,7 +965,6 @@ export class BrainView extends ItemView {
 	// nerves only make sense on the body, so they show in the anatomy form only
 	private syncNerves() {
 		if (this.nerves) this.nerves.visible = this.plugin.settings.showNerves && this.form === "anatomy";
-		if (this.vessels) this.vessels.visible = this.plugin.settings.showVessels && this.form === "anatomy";
 		void this.plugin.saveSettings();
 	}
 
@@ -977,6 +980,7 @@ export class BrainView extends ItemView {
 		this.scan.empty();
 		const st = this.plugin.settings;
 		this.scan.toggleClass("is-hidden", !st.showScan);
+		this.scanBtn?.toggleClass("is-on", st.showScan);
 		if (!st.showScan || !this.entries.length) return;
 		const notes = this.entries.filter(e => e.kind === "note");
 		const resolved = this.app.metadataCache.resolvedLinks;

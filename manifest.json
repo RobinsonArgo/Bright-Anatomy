@@ -1,7 +1,7 @@
 {
 	"id": "bright-anatomy",
 	"name": "Bright Anatomy",
-	"version": "1.1.0",
+	"version": "1.2.0",
 	"minAppVersion": "1.7.2",
 	"description": "Your notes as a 3D brain and body: areas of your life in the brain and on a ribcage, your most-connected notes on the spine, nerve-like connections, and many other views. A fork of Brainiac.",
 	"author": "RobinsonArgo (fork of Brainiac by Luke Jacobsen)",

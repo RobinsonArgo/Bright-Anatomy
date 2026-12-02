@@ -16,8 +16,8 @@ A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen
 - **A skeleton.** A real spine (7 neck, 12 chest and 5 lower-back vertebrae, discs, sacrum and tailbone), 12 ribs hanging off the chest vertebrae and curving round to a breastbone, collarbones and a pelvis. Body areas each get whole ribs, top to bottom.
 - **Your hubs are the spine.** Your 24 most-connected notes (links in and out) each become a vertebra, most-connected at the top; their paragraphs fill the bone's shape.
 - **A nervous system.** Your real links are drawn as nerves: from the ribs they run along the rib to the spine, travel the spinal cord, and branch out to the other note; brain links arc through the brain. Or switch to *Body outline*, where links swing out along the body's silhouette. Brightness slider included.
-- **Blood vessels.** A decorative circulatory system: an aorta from the heart, arteries along every rib, up the neck and branching through the brain, down to the pelvis, with veins alongside.
-- **Brain scan.** Notes, links and average links; your 5 most-connected notes; insights (unlinked notes, busiest month, this month against last).
+- **Link colours.** Keep each link in its two areas' colours, draw every link as a blood vessel (red artery fading to a blue vein), or as gold nerves.
+- **Brain scan** (its own button in the top bar). Notes, links and average links; your 5 most-connected notes; insights (unlinked notes, busiest month, this month against last).
 - **Area labels** with counts float beside each area.
 - **Time travel.** Playing the timeline shows the month in big type as the brain grows.
 - **Keyboard.** `/` jumps to search; `1`–`9` switch forms.

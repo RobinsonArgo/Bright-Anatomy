@@ -103,3 +103,4 @@
 .mb-bigmonth { position: absolute; top: 14%; left: 50%; transform: translateX(-50%); font-size: 34px; font-weight: 700; letter-spacing: 0.02em;
 	pointer-events: none; opacity: 0; transition: opacity 0.4s; z-index: 3; text-shadow: 0 0 18px rgba(120, 180, 255, 0.5); }
 .mb-bigmonth.is-on { opacity: 0.9; }
+.mb-root .mb-tl-btn.is-on { background: rgba(90, 140, 230, 0.35); color: #fff; }

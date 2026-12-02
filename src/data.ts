@@ -47,8 +47,7 @@ export interface BrainSettings {
 	dotSaturation: number;
 	showActivity: boolean;
 	nerveStyle: "nerves" | "outline";
-	showVessels: boolean;
-	vesselBrightness: number;
+	linkColors: "area" | "blood" | "nerve";
 	showScan: boolean;
 }
 
@@ -98,9 +97,8 @@ export const DEFAULT_SETTINGS: BrainSettings = {
 	dotSaturation: 1,
 	showActivity: true,
 	nerveStyle: "nerves",
-	showVessels: true,
-	vesselBrightness: 0.22,
-	showScan: true,
+	linkColors: "area",
+	showScan: false,
 };
 
 // areas come from settings: "Name | #colour | brain or body", one per line, in display order
