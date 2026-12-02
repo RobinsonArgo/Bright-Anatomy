@@ -61,7 +61,7 @@
 .mb-root .mb-canvas canvas.is-pointer { cursor: pointer; }
 
 /* Bright Anatomy: "Areas of your life" panel on the left */
-.mb-areas { position: absolute; top: 120px; left: 12px; z-index: 5; width: 210px; padding: 10px 12px; border-radius: 10px;
+.mb-areas { position: absolute; top: 158px; left: 12px; z-index: 5; width: 210px; padding: 10px 12px; border-radius: 10px;
   background: rgba(10, 14, 24, 0.72); border: 1px solid rgba(255, 255, 255, 0.08); backdrop-filter: blur(6px); font-size: 12px; }
 .mb-areas .mb-legend-title { letter-spacing: 0.12em; font-size: 10px; opacity: 0.7; margin-bottom: 6px; }
 .mb-areas .mb-legend-items { display: flex; flex-direction: column; gap: 2px; }
@@ -111,3 +111,6 @@
 /* brain scan sparkline */
 .mb-spark { display: flex; align-items: flex-end; gap: 1px; height: 34px; }
 .mb-spark-bar { flex: 1; background: rgba(140, 190, 255, 0.75); border-radius: 1px; }
+
+/* top-bar buttons side by side */
+.mb-root .mb-top-btns { display: flex; gap: 6px; }

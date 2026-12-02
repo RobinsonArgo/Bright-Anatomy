@@ -221,14 +221,15 @@ export class BrainView extends ItemView {
 		this.searchEl.addEventListener("input", () => { this.focusGroup = null; this.focusMonth = null; this.drawTrail(); this.renderHub(); this.applyFocus(); });
 		this.statusEl = top.createDiv("mb-status");
 		this.statEl = top.createDiv("mb-stat");
-		this.scanBtn = top.createEl("button", { text: "Brain scan", cls: "mb-tl-btn" });
+		const btnRow = top.createDiv("mb-top-btns");
+		this.scanBtn = btnRow.createEl("button", { text: "Brain scan", cls: "mb-tl-btn" });
 		this.scanBtn.onclick = () => {
 			const st = this.plugin.settings;
 			st.showScan = !st.showScan; void this.plugin.saveSettings();
 			if (st.showScan) this.menuPanel?.removeClass("is-open");
 			this.renderScan();
 		};
-		const tlBtn = top.createEl("button", { text: "When you wrote", cls: "mb-tl-btn" });
+		const tlBtn = btnRow.createEl("button", { text: "When you wrote", cls: "mb-tl-btn" });
 		tlBtn.onclick = () => { this.tlPanel.toggleClass("is-open", !this.tlPanel.hasClass("is-open")); this.renderTimeline(); };
 		this.tlPanel = root.createDiv("mb-side mb-side-left");
 		this.hubPanel = root.createDiv("mb-side mb-side-right");
@@ -751,6 +752,16 @@ export class BrainView extends ItemView {
 			const p: Vec3 = inBody ? [xr + 0.12, y, z] : [x * 1.35, 0.12 + (y - 0.12) * 1.3, z * 1.35];
 			return { text: `${g.name} ${g.count}`, p, kind: "group" };
 		}).filter((l): l is Label => l !== null);
+		// keep labels from piling up: brain areas in a column on each side, body areas in a column on the right
+		const column = (ls: Label[], x: number, gap: number) => {
+			ls.sort((a, b) => b.p[1] - a.p[1]);
+			let prev = Infinity;
+			for (const l of ls) { const y = Math.min(l.p[1], prev - gap); l.p = [x, y, 0]; prev = y; }
+		};
+		const brainL = this.anatomyLabels.filter(l => l.p[1] >= -0.6), bodyL = this.anatomyLabels.filter(l => l.p[1] < -0.6);
+		column(brainL.filter(l => l.p[0] < 0), -1.15, 0.17);
+		column(brainL.filter(l => l.p[0] >= 0), 1.15, 0.17);
+		column(bodyL, 1.25, 0.2);
 		this.pointRand = Float32Array.from(rand);
 
 		const n = owner.length;

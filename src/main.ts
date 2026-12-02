@@ -11,7 +11,8 @@ export default class BrainiacPlugin extends Plugin {
 	async onload() {
 		const data = ((await this.loadData()) ?? {}) as { settings?: Partial<BrainSettings>; layoutCache?: LayoutCache };
 		this.settings = { ...DEFAULT_SETTINGS, ...(data.settings ?? {}) };
-		const old = data.settings as { showNerves?: boolean } | undefined;
+		const old = data.settings as { showNerves?: boolean; linksOn?: boolean } | undefined;
+		if (!old?.linksOn) { this.settings.links = true; (this.settings as { linksOn?: boolean }).linksOn = true; }
 		if (old?.showNerves !== undefined) { this.settings.links = old.showNerves; delete (this.settings as { showNerves?: boolean }).showNerves; }
 		if ((data.settings?.rulesVersion ?? 0) < DEFAULT_SETTINGS.rulesVersion) {
 			this.settings.areaRules = DEFAULT_SETTINGS.areaRules;
