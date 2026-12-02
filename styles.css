@@ -43,8 +43,12 @@
 .mb-root .mb-label-group:hover { border-color: rgba(255,255,255,.6); color: #fff; }
 .mb-root .mb-side { position: absolute; top: 130px; width: 320px; max-height: calc(100% - 230px); overflow-y: auto; padding: 10px 12px; background: rgba(14,16,22,.94); border: 1px solid rgba(255,255,255,.08); border-radius: 8px; display: none; z-index: 2; }
 .mb-root .mb-side.is-open { display: block; }
-.mb-root .mb-side-left { left: 12px; }
+.mb-root .mb-side-wrote { right: 12px; top: 120px; }
 .mb-root .mb-side-right { right: 12px; top: 48px; }
+/* beside the brain scan or the menu when one is open; an open area's list drops below it */
+.mb-root:has(> .mb-scan:not(.is-hidden)) .mb-side-wrote, .mb-root:has(> .mb-panel.is-open) .mb-side-wrote { right: 250px; }
+.mb-root .mb-side-wrote.is-open ~ .mb-side-right { top: 430px; max-height: calc(100% - 530px); }
+.mb-root:has(> .mb-scan:not(.is-hidden)):has(> .mb-side-wrote.is-open) .mb-side-right, .mb-root:has(> .mb-panel.is-open):has(> .mb-side-wrote.is-open) .mb-side-right { right: 250px; }
 .mb-root .mb-hub-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .mb-root .mb-hub-title { font-size: 15px; font-weight: 600; color: #fff; }
 .mb-root .mb-hub-close { padding: 0 8px; background: transparent; color: #8b93a5; box-shadow: none; }

@@ -231,7 +231,7 @@ export class BrainView extends ItemView {
 		};
 		const tlBtn = btnRow.createEl("button", { text: "When you wrote", cls: "mb-tl-btn" });
 		tlBtn.onclick = () => { this.tlPanel.toggleClass("is-open", !this.tlPanel.hasClass("is-open")); this.renderTimeline(); };
-		this.tlPanel = root.createDiv("mb-side mb-side-left");
+		this.tlPanel = root.createDiv("mb-side mb-side-wrote");
 		this.hubPanel = root.createDiv("mb-side mb-side-right");
 
 		this.buildPanel(root);
