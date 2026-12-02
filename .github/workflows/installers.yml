@@ -42,12 +42,14 @@ jobs:
           & powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
           & powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
           if (-not (Test-Path (Join-Path $C "plugins\bright-anatomy\main.js"))) { throw "main.js missing" }
-          $on = @(Get-Content (Join-Path $C "community-plugins.json") -Raw | ConvertFrom-Json)
+          function Read-List($f) { $out = @(); foreach ($x in (Get-Content $f -Raw | ConvertFrom-Json)) { $out += [string]$x }; return ,$out }
+          $on = Read-List (Join-Path $C "community-plugins.json")
           if (@($on | Where-Object { $_ -eq "bright-anatomy" }).Count -ne 1 -or $on -notcontains "calendar") { throw "plugin list wrong: $on" }
           $b = Get-Content (Join-Path $C "plugins\obsidian42-brat\data.json") -Raw | ConvertFrom-Json
-          if (@($b.pluginList | Where-Object { $_ -eq "RobinsonArgo/Bright-Anatomy" }).Count -ne 1) { throw "BRAT list wrong" }
+          $bl = @(); foreach ($x in $b.pluginList) { $bl += [string]$x }
+          if (@($bl | Where-Object { $_ -eq "RobinsonArgo/Bright-Anatomy" }).Count -ne 1 -or $bl -notcontains "7evyr/obsidian-nebula") { throw "BRAT list wrong: $bl" }
           $E = Join-Path $env:RUNNER_TEMP "empty"; New-Item -ItemType Directory -Force $E | Out-Null
           $env:BA_VAULT = $E
           & powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
-          $on2 = @(Get-Content (Join-Path $E ".obsidian\community-plugins.json") -Raw | ConvertFrom-Json)
+          $on2 = Read-List (Join-Path $E ".obsidian\community-plugins.json")
           if ($on2.Count -ne 1 -or $on2[0] -ne "bright-anatomy") { throw "empty vault list wrong: $on2" }

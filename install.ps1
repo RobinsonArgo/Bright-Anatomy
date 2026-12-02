@@ -55,8 +55,9 @@ Write-Host "OK  Downloaded Bright Anatomy $Ver"
 
 # 4. Turn it on
 $List = Join-Path $Cfg "community-plugins.json"
+# Windows PowerShell 5.1 hands a parsed JSON list back as one item, so walk it with foreach
 $on = @()
-if (Test-Path $List) { $raw = Get-Content $List -Raw; if ($raw.Trim()) { $on = @($raw | ConvertFrom-Json) } }
+if (Test-Path $List) { $raw = Get-Content $List -Raw; if ($raw -and $raw.Trim()) { foreach ($x in ($raw | ConvertFrom-Json)) { $on += [string]$x } } }
 if ($on -notcontains $Id) { $on += $Id }
 [IO.File]::WriteAllText($List, (ConvertTo-Json @($on)), (New-Object Text.UTF8Encoding $false))
 Write-Host "OK  Turned on"
@@ -65,8 +66,9 @@ Write-Host "OK  Turned on"
 $Brat = Join-Path $Cfg "plugins\obsidian42-brat\data.json"
 if (Test-Path $Brat) {
   $b = Get-Content $Brat -Raw | ConvertFrom-Json
-  if (@($b.pluginList) -notcontains $Repo) {
-    $b.pluginList = @($b.pluginList) + $Repo
+  $have = @(); foreach ($x in $b.pluginList) { $have += [string]$x }
+  if ($have -notcontains $Repo) {
+    $b.pluginList = $have + $Repo
     [IO.File]::WriteAllText($Brat, ($b | ConvertTo-Json -Depth 10), (New-Object Text.UTF8Encoding $false))
     Write-Host "OK  Added to BRAT, so it updates itself when Obsidian starts"
   }
