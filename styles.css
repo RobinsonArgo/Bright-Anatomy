@@ -49,6 +49,12 @@
 .mb-root:has(> .mb-scan:not(.is-hidden)) .mb-side-wrote, .mb-root:has(> .mb-panel.is-open) .mb-side-wrote { right: 250px; }
 .mb-root .mb-side-wrote.is-open ~ .mb-side-right { top: 430px; max-height: calc(100% - 530px); }
 .mb-root:has(> .mb-scan:not(.is-hidden)):has(> .mb-side-wrote.is-open) .mb-side-right, .mb-root:has(> .mb-panel.is-open):has(> .mb-side-wrote.is-open) .mb-side-right { right: 250px; }
+/* no room beside the scan: lie over it until closed */
+.mb-root { container-type: inline-size; }
+@container (max-width: 820px) {
+	.mb-root > .mb-side.mb-side-wrote { right: 12px !important; z-index: 5; }
+	.mb-root > .mb-side.mb-side-right { right: 12px !important; }
+}
 .mb-root .mb-hub-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
 .mb-root .mb-hub-title { font-size: 15px; font-weight: 600; color: #fff; }
 .mb-root .mb-hub-close { padding: 0 8px; background: transparent; color: #8b93a5; box-shadow: none; }
