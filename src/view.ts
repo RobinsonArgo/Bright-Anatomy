@@ -641,26 +641,35 @@ export class BrainView extends ItemView {
 			ribAt += n;
 		});
 
-		// the spine is held up by the most-connected notes (links in + out): the biggest at the top, under the brain
+		// the spine: each area's core notes (the ones most linked to), in area order from the top; lists and indexes, which mostly
+		// point out to other notes, don't count
 		const spineRank = new Map<string, number>();
 		const spineSize = new Map<string, number>();
 		// the next most-connected notes are the bridge (corpus callosum) from the brain to the spine: the biggest nearest the spine
 		const bridgeAt = new Map<string, number>();
 		this.deg = new Map();
 		if (s.groupBy === "area") {
-			const deg = this.deg;
+			const deg = this.deg, back = new Map<string, number>();
 			const resolved = this.app.metadataCache.resolvedLinks;
 			for (const src in resolved) for (const dst in resolved[src]) {
 				if (dst === src) continue;
+				back.set(dst, (back.get(dst) ?? 0) + 1);
 				deg.set(dst, (deg.get(dst) ?? 0) + 1);
 				deg.set(src, (deg.get(src) ?? 0) + 1);
 			}
-			const ranked = entries.filter(e => e.kind === "note" && (deg.get(e.id) ?? 0) >= 6)
-				.sort((a, b) => (deg.get(b.id) ?? 0) - (deg.get(a.id) ?? 0)).slice(0, VERTEBRAE + BRIDGE);
-			const top = deg.get(ranked[0]?.id ?? "") ?? 1;
-			ranked.forEach((e, i) => {
-				if (i < VERTEBRAE) spineRank.set(e.id, i);
-				else bridgeAt.set(e.id, 1 - (i - VERTEBRAE + 0.5) / (ranked.length - VERTEBRAE));
+			const core = entries.filter(e => e.kind === "note" && (deg.get(e.id) ?? 0) >= 6 && deg.get(e.id)! <= 3 * (back.get(e.id) ?? 0))
+				.sort((a, b) => (deg.get(b.id) ?? 0) - (deg.get(a.id) ?? 0));
+			const byArea = names.map(n => core.filter(e => e.group === n).sort((a, b) => (back.get(b.id) ?? 0) - (back.get(a.id) ?? 0)));
+			// areas take turns until the 24 vertebrae are filled
+			const seats = byArea.map(() => 0);
+			for (let left = VERTEBRAE, k = 0; left > 0 && byArea.some(l => l.length > k); k++)
+				byArea.forEach((l, i) => { if (left > 0 && l.length > k) { seats[i]++; left--; } });
+			const spine = byArea.flatMap((l, i) => l.slice(0, seats[i]));
+			const bridge = core.filter(e => !spine.includes(e)).slice(0, BRIDGE);
+			const top = deg.get(core[0]?.id ?? "") ?? 1;
+			spine.forEach((e, i) => spineRank.set(e.id, i));
+			bridge.forEach((e, i) => bridgeAt.set(e.id, 1 - (i + 0.5) / bridge.length));
+			[...spine, ...bridge].forEach(e => {
 				spineSize.set(e.id, 1.2 + 1.6 * Math.sqrt((deg.get(e.id) ?? 0) / top));
 			});
 		}

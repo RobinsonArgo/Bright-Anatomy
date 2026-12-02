@@ -4,7 +4,7 @@
 
 <p align="center">Your Obsidian vault as a glowing 3D brain and body.</p>
 
-Every note is a bright dot, and every paragraph inside it is a smaller dot next to it. The thinking parts of your life fill the brain. The doing parts (people, health, hobbies) sit on a ribcage of light. Your most-connected notes hold up the spine.
+Every note is a bright dot, and every paragraph inside it is a smaller dot next to it. The thinking parts of your life fill the brain. The doing parts (people, health, hobbies) sit on a ribcage of light. Each area's core notes hold up the spine.
 
 Part of the [Argo-Link](https://github.com/RobinsonArgo/Argo-Link) family: Argo-Link installs it, and its default areas fit an Argo-Link vault out of the box. It works in any vault.
 
@@ -14,7 +14,7 @@ A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen
 
 - **Areas of your life.** Notes are grouped by area instead of folder, from rules you write ("text in the path => Area"). Each area has its own colour and goes either in the **brain** or in the **body**. Areas are listed in a side panel with counts; click one to highlight it.
 - **A skeleton.** A real spine (7 neck, 12 chest and 5 lower-back vertebrae, discs, sacrum and tailbone), 12 ribs hanging off the chest vertebrae and curving round to a breastbone, collarbones and a pelvis. Body areas each get whole ribs, top to bottom.
-- **Your hubs are the spine.** Your 24 most-connected notes (links in and out) each become a vertebra, most-connected at the top; their paragraphs fill the bone's shape.
+- **Your core notes are the spine.** Each area's most linked-to notes become the 24 vertebrae, in area order from the top, with areas taking turns so none crowds out the rest. Lists and indexes that mostly point out to other notes are left out. Each note's paragraphs fill the bone's shape.
 - **A bridge from brain to spine.** Your next 40 most-connected notes form a corpus callosum: an arch between the hemispheres that narrows into a stalk down to the top vertebra. Nerves between the brain and the body run through it.
 - **A nervous system.** Your real links are drawn as nerves: from the ribs they run along the rib to the spine, travel the spinal cord, and branch out to the other note; brain links arc through the brain. Or switch to *Body outline*, where links swing out along the body's silhouette. Brightness slider included.
 - **Link colours.** Keep each link in its two areas' colours, draw every link as a blood vessel (red artery fading to a blue vein), or as gold nerves.
