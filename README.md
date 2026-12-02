@@ -6,6 +6,8 @@
 
 Every note is a bright dot, and every paragraph inside it is a smaller dot next to it. The thinking parts of your life fill the brain. The doing parts (people, health, hobbies) sit on a ribcage of light. Your most-connected notes hold up the spine.
 
+Part of the [Argo-Link](https://github.com/RobinsonArgo/Argo-Link) family: Argo-Link installs it, and its default areas fit an Argo-Link vault out of the box. It works in any vault.
+
 A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen (MIT). Desktop only.
 
 ## What's new in this fork
@@ -49,7 +51,7 @@ Hobbies => Hobbies
 => Other
 ```
 
-The defaults are generic (School, Reading, Learning, Projects, Plans & Money, Daily Life, People, Health & Fitness, Hobbies). Change them to match your vault.
+The defaults match the [Argo-Link](https://github.com/RobinsonArgo/Argo-Link) study vault (Classes, Concepts, Study Tools, Reading, Projects, Plans & Money, Daily Life in the brain; People, Health & Fitness, Hobbies on the ribs) and common folder names. Change them to match your vault.
 
 ## Install
 
