@@ -7,12 +7,12 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import type BrainiacPlugin from "./main";
 import { FORMS, LAYOUTS, Ctx, Label } from "./layouts";
 import { Entry, collectNotes, collectChats, tfidfVectors, ollamaVectors, layout, parseAreas } from "./data";
-import { regionByName, outlinePoints, bodyPoints, rng, Vec3, Region, cortexPool, Snapper, partitionPool, RIBS } from "./shape";
+import { regionByName, outlinePoints, bodyPoints, rng, Vec3, Region, cortexPool, Snapper, partitionPool, RIBS, VERTEBRAE, vertebraCenter, vertebraPoint, vertT, spinePoint, ribPoint, vesselPaths } from "./shape";
 
 export const VIEW_TYPE = "brainiac-anatomy-view";
 
 // background colour themes, as in mindcorpus
-const THEMES: Record<string, number> = { Original: 0x000000, Pine: 0x0a1810, Plum: 0x170c1c, Embers: 0x1a0b08 };
+const THEMES: Record<string, number> = { Original: 0x000000, Pine: 0x0a1810, Plum: 0x170c1c, Embers: 0x1a0b08, Ice: 0x06111f, Synthwave: 0x170a29, Aurora: 0x04161a, Classic: 0x0d0d10 };
 
 const PALETTES: Record<string, string[]> = {
 	Default: [],
@@ -100,6 +100,11 @@ export class BrainView extends ItemView {
 	private lines?: THREE.LineSegments;
 	private nerves?: THREE.LineSegments;
 	private actTimer = 0;
+	private deg = new Map<string, number>();
+	private site: ({ kind: "spine"; v: number } | { kind: "rib"; i: number; side: number; s: number } | { kind: "brain" | "other" })[] = [];
+	private vessels?: THREE.LineSegments;
+	private bigMonth!: HTMLElement;
+	private scan!: HTMLElement;
 	private preview = new Map<string, string>();
 	private pointMat?: THREE.ShaderMaterial;
 	private dustMat?: THREE.ShaderMaterial;
@@ -144,6 +149,7 @@ export class BrainView extends ItemView {
 	private focusMonth: number | null = null;
 	private form = "anatomy";
 	private anatomyPos?: Float32Array;
+	private anatomyLabels: Label[] = [];
 	private pointRand?: Float32Array;
 	private uE: Vec3[] = [];
 	private gE: Vec3[] = [];
@@ -175,6 +181,7 @@ export class BrainView extends ItemView {
 		this.host = root.createDiv("mb-canvas");
 		this.labelLayer = root.createDiv("mb-labels");
 		this.tip = root.createDiv("mb-tip");
+		this.bigMonth = root.createDiv("mb-bigmonth");
 
 		const top = root.createDiv("mb-top");
 		this.searchEl = top.createEl("input", { type: "search", placeholder: "Search your brain…", cls: "mb-search" });
@@ -201,10 +208,19 @@ export class BrainView extends ItemView {
 		this.dateEl = tl.createDiv("mb-date");
 		this.legend = root.createDiv("mb-areas");
 		this.activity = this.legend.parentElement!.createDiv("mb-activity");
+		this.scan = this.legend.parentElement!.createDiv("mb-scan");
 
 		this.initThree();
 		this.applyTheme();
 		this.registerEvent(this.app.vault.on("create", () => this.markDirty()));
+		// "/" jumps to search; 1–9 switch forms
+		this.registerDomEvent(this.containerEl, "keydown", (ev: KeyboardEvent) => {
+			const tag = (ev.target as HTMLElement).tagName;
+			if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || ev.metaKey || ev.ctrlKey || ev.altKey) return;
+			if (ev.key === "/") { ev.preventDefault(); this.searchEl.focus(); return; }
+			const n = Number(ev.key);
+			if (n >= 1 && n <= 9 && FORMS[n - 1]) { this.plugin.settings.layout = FORMS[n - 1].id; void this.plugin.saveSettings(); this.applyForm(FORMS[n - 1].id); }
+		});
 		this.registerEvent(this.app.vault.on("modify", () => { window.clearTimeout(this.actTimer); this.actTimer = window.setTimeout(() => this.renderActivity(), 1500); }));
 		this.registerEvent(this.app.vault.on("delete", () => this.markDirty()));
 		this.registerEvent(this.app.vault.on("rename", () => this.markDirty()));
@@ -274,6 +290,14 @@ export class BrainView extends ItemView {
 		check("Notes", () => true, v => { if (this.points) this.points.visible = v; });
 		check("Labels", () => s.showLabels, v => { s.showLabels = v; this.labelLayer.toggleClass("is-hidden", !v); });
 		check("Connections", () => s.showNerves, v => { s.showNerves = v; this.syncNerves(); });
+		const ns = row("Connections look like").createEl("select");
+		ns.createEl("option", { text: "Nerves", value: "nerves" });
+		ns.createEl("option", { text: "Body outline", value: "outline" });
+		ns.value = s.nerveStyle;
+		ns.onchange = () => { s.nerveStyle = ns.value as "nerves" | "outline"; void this.plugin.saveSettings(); void this.build(false); };
+		check("Blood vessels", () => s.showVessels, v => { s.showVessels = v; this.syncNerves(); });
+		range("Vessel brightness", 0.02, 0.6, 0.01, () => s.vesselBrightness, v => { s.vesselBrightness = v; if (this.vessels) (this.vessels.material as THREE.LineBasicMaterial).opacity = v; });
+		check("Brain scan", () => s.showScan, v => { s.showScan = v; this.renderScan(); });
 		range("Connection brightness", 0.005, 0.25, 0.005, () => s.nerveBrightness, v => { s.nerveBrightness = v; if (this.nerves) (this.nerves.material as THREE.LineBasicMaterial).opacity = v; });
 
 		section("CAMERA");
@@ -481,13 +505,13 @@ export class BrainView extends ItemView {
 	}
 
 	private disposeScene() {
-		for (const o of [this.points, this.dust, this.body, this.lines, this.nerves]) {
+		for (const o of [this.points, this.dust, this.body, this.lines, this.nerves, this.vessels]) {
 			if (!o) continue;
 			this.world.remove(o);
 			o.geometry.dispose();
 			(o.material as THREE.Material).dispose();
 		}
-		this.points = this.dust = this.body = this.lines = this.nerves = undefined;
+		this.points = this.dust = this.body = this.lines = this.nerves = this.vessels = undefined;
 		this.bodyMat = undefined;
 	}
 
@@ -537,8 +561,9 @@ export class BrainView extends ItemView {
 		// the spine is held up by the most-connected notes (links in + out): the biggest at the top, under the brain
 		const spineRank = new Map<string, number>();
 		const spineSize = new Map<string, number>();
+		this.deg = new Map();
 		if (s.groupBy === "area") {
-			const deg = new Map<string, number>();
+			const deg = this.deg;
 			const resolved = this.app.metadataCache.resolvedLinks;
 			for (const src in resolved) for (const dst in resolved[src]) {
 				if (dst === src) continue;
@@ -546,14 +571,13 @@ export class BrainView extends ItemView {
 				deg.set(src, (deg.get(src) ?? 0) + 1);
 			}
 			const ranked = entries.filter(e => e.kind === "note" && (deg.get(e.id) ?? 0) >= 6)
-				.sort((a, b) => (deg.get(b.id) ?? 0) - (deg.get(a.id) ?? 0)).slice(0, 40);
+				.sort((a, b) => (deg.get(b.id) ?? 0) - (deg.get(a.id) ?? 0)).slice(0, VERTEBRAE);
 			const top = deg.get(ranked[0]?.id ?? "") ?? 1;
 			ranked.forEach((e, i) => {
-				spineRank.set(e.id, (i + 0.5) / ranked.length);
+				spineRank.set(e.id, i);
 				spineSize.set(e.id, 1.2 + 1.6 * Math.sqrt((deg.get(e.id) ?? 0) / top));
 			});
 		}
-		const spineRegion = regionByName("spine");
 		const cortexDots = cortexGroups.reduce((n, f) => n + dots.get(f)!, 0);
 		const pool = cortexPool(Math.round(cortexDots * 1.25) + 2000);
 		const parts = partitionPool(pool.pts, cortexGroups.map(f => dots.get(f)!));
@@ -581,7 +605,7 @@ export class BrainView extends ItemView {
 
 		const posA: number[] = [], birth: number[] = [], size: number[] = [], owner: number[] = [], part: number[] = [], rand: number[] = [];
 		this.primaryIdx = [];
-		this.uE = []; this.gE = []; this.gIdx = [];
+		this.uE = []; this.gE = []; this.gIdx = []; this.site = [];
 
 		entries.forEach((e, ei) => {
 			const gi = gIndex.get(e.group)!;
@@ -593,6 +617,11 @@ export class BrainView extends ItemView {
 			if (a.hi !== undefined) u = [u[0], a.lo! + u[1] * (a.hi - a.lo!), u[2]];
 			else if (a.of > 1) u = [u[0], (a.slice + u[1]) / a.of, u[2]];
 			const onSpine = spineRank.get(e.id);
+			if (onSpine !== undefined) this.site[ei] = { kind: "spine", v: onSpine };
+			else if (a.region?.name === "ribs") {
+				const i = Math.min(RIBS - 1, Math.floor(Math.min(0.999, Math.max(0, u[1])) * RIBS));
+				this.site[ei] = { kind: "rib", i, side: u[0] < 0.5 ? -1 : 1, s: 0.1 + 0.88 * (u[0] < 0.5 ? u[0] * 2 : (u[0] - 0.5) * 2) };
+			} else this.site[ei] = { kind: a.snap ? "brain" : "other" };
 			const r = rng(hashCode(e.id));
 			const b = Math.min(1, Math.max(0, (e.time - this.tMin) / span));
 			const sats = e.parts.length;
@@ -602,8 +631,8 @@ export class BrainView extends ItemView {
 				const uk: Vec3 = [clamp01(u[0] + (r() - 0.5) * j), clamp01(u[1] + (r() - 0.5) * j), clamp01(u[2] + (r() - 0.5) * j)];
 				let pa: Vec3;
 				if (onSpine !== undefined) {
-					pa = spineRegion.sample([uk[0], clamp01(onSpine + (k === 0 ? 0 : (r() - 0.5) * 0.012)), uk[2]], r);
-					pa = [pa[0] * 1.6, pa[1], pa[2]];
+					// this note is a vertebra: its own dot at the bone's centre, its paragraphs fill the bone
+					pa = k === 0 ? vertebraCenter(onSpine) : vertebraPoint(onSpine, r);
 				} else if (a.snap) {
 					if (k === 0) anchor = a.snap.at(u);
 					const t = k === 0 ? anchor : [anchor[0] + gauss(r) * 0.035, anchor[1] + gauss(r) * 0.035, anchor[2] + gauss(r) * 0.035] as Vec3;
@@ -629,6 +658,21 @@ export class BrainView extends ItemView {
 		this.rawBirth = birth;
 		this.births = birth.slice();
 		this.anatomyPos = Float32Array.from(posA);
+		// floating area labels with counts: brain areas just outside their patch, body areas beside their ribs
+		this.anatomyLabels = this.groups.map((g, gi2): Label | null => {
+			let x = 0, y = 0, z = 0, n = 0, xr = 0, nr = 0;
+			entries.forEach((e, ei) => {
+				if (this.gIdx[ei] !== gi2 || this.site[ei]?.kind === "spine") return;
+				const p = this.primaryIdx[ei];
+				x += posA[p * 3]; y += posA[p * 3 + 1]; z += posA[p * 3 + 2]; n++;
+				if (posA[p * 3] > 0) { xr = Math.max(xr, posA[p * 3]); nr++; }
+			});
+			if (!n) return null;
+			x /= n; y /= n; z /= n;
+			const inBody = y < -0.6;
+			const p: Vec3 = inBody ? [xr + 0.12, y, z] : [x * 1.35, 0.12 + (y - 0.12) * 1.3, z * 1.35];
+			return { text: `${g.name} ${g.count}`, p, kind: "group" };
+		}).filter((l): l is Label => l !== null);
 		this.pointRand = Float32Array.from(rand);
 
 		const n = owner.length;
@@ -733,6 +777,36 @@ export class BrainView extends ItemView {
 			const nP: number[] = [], nC: number[] = [];
 			const seen = new Set<string>();
 			const SEG = 14;
+			// nervous system: a note's nerve leaves along its rib (like the nerves between ribs), or from its vertebra,
+			// or down from the brain through the brainstem; it runs the spinal cord and branches out at the other end
+			const out = (i: number, p: number[], rr: () => number): { pts: number[][]; t: number } => {
+				const st = this.site[i];
+				if (st.kind === "rib") {
+					const pts: number[][] = [p];
+					for (let k = 1; k <= 4; k++) { const q = ribPoint(st.i, st.s * (1 - k / 4.4), st.side); pts.push([q[0], q[1] - 0.012, q[2]]); }
+					const t = vertT(7 + st.i), c = spinePoint(t);
+					pts.push([st.side * 0.05, c[1], c[2] - 0.005]);
+					return { pts, t };
+				}
+				if (st.kind === "spine") { const c = spinePoint(vertT(st.v)); return { pts: [p, [0, c[1], c[2]]], t: vertT(st.v) }; }
+				if (st.kind === "brain") {
+					const base = spinePoint(0.12), mid = [p[0] * 0.45, (p[1] + base[1]) / 2 + 0.1, p[2] * 0.4 - 0.08];
+					return { pts: [p, mid, [base[0] + (rr() - 0.5) * 0.04, base[1], base[2]]], t: 0.12 };
+				}
+				return { pts: [p], t: -1 };
+			};
+			const nervePath = (i: number, j: number, p: number[], q: number[], rr: () => number): number[][] | null => {
+				const si = this.site[i], sj = this.site[j];
+				if (si.kind === "brain" && sj.kind === "brain") return null; // brain-to-brain keeps the surface arc
+				const A = out(i, p, rr), B = out(j, q, rr);
+				if (A.t < 0 || B.t < 0) return null;
+				const ox = (rr() - 0.5) * 0.05, oz = (rr() - 0.5) * 0.03;
+				const cord: number[][] = [];
+				const n = Math.max(2, Math.round(Math.abs(B.t - A.t) / 0.05));
+				for (let k = 1; k < n; k++) { const c = spinePoint(A.t + (B.t - A.t) * k / n); cord.push([c[0] + ox, c[1], c[2] + oz]); }
+				return [...A.pts, ...cord, ...B.pts.slice().reverse()];
+			};
+			const tmpCurve = new THREE.CatmullRomCurve3();
 			entries.forEach((e, i) => {
 				for (const l of e.links) {
 					const j = idIndex.get(l);
@@ -743,29 +817,34 @@ export class BrainView extends ItemView {
 					const pi = prim[i], pj = prim[j];
 					const p = [posA[pi * 3], posA[pi * 3 + 1], posA[pi * 3 + 2]], q = [posA[pj * 3], posA[pj * 3 + 1], posA[pj * 3 + 2]];
 					const rr = rng(hashCode(key));
-					// direction around the axis: each end's own side; notes sitting on the spine borrow the other end's side
-					const side = (v: number[]) => [v[0], v[2] - axisZ[binOf(v[1])]];
-					let dp = side(p), dq = side(q);
-					if (Math.hypot(dp[0], dp[1]) < 0.12) dp = dq;
-					if (Math.hypot(dq[0], dq[1]) < 0.12) dq = dp;
-					if (Math.hypot(dp[0], dp[1]) < 0.12) { const a = rr() * Math.PI * 2; dp = dq = [Math.cos(a), Math.sin(a)]; }
-					const f1 = 0.75 + rr() * 0.4, f2 = 0.75 + rr() * 0.4;
-					// two pull points, a third and two thirds of the way, both out on the outline
-					const m1 = [p[0] + (q[0] - p[0]) / 3, p[1] + (q[1] - p[1]) / 3, 0], m2 = [p[0] + (q[0] - p[0]) * 2 / 3, p[1] + (q[1] - p[1]) * 2 / 3, 0];
-					const c1 = toSkin(m1, dp[0] * 0.7 + dq[0] * 0.3, dp[1] * 0.7 + dq[1] * 0.3, f1);
-					const c2 = toSkin(m2, dp[0] * 0.3 + dq[0] * 0.7, dp[1] * 0.3 + dq[1] * 0.7, f2);
 					const ca = this.groups[this.gIdx[i]].color, cb = this.groups[this.gIdx[j]].color;
-					let prev: number[] | null = null;
-					for (let k = 0; k <= SEG; k++) {
-						const t = k / SEG, u = 1 - t;
-						const pt = [0, 1, 2].map(d => u * u * u * p[d] + 3 * u * u * t * c1[d] + 3 * u * t * t * c2[d] + t * t * t * q[d]);
-						if (prev) {
-							const t0 = (k - 1) / SEG;
-							nP.push(...prev, ...pt);
-							nC.push(ca.r + (cb.r - ca.r) * t0, ca.g + (cb.g - ca.g) * t0, ca.b + (cb.b - ca.b) * t0,
-								ca.r + (cb.r - ca.r) * t, ca.g + (cb.g - ca.g) * t, ca.b + (cb.b - ca.b) * t);
+					const route = s.nerveStyle === "nerves" ? nervePath(i, j, p, q, rr) : null;
+					let pts: number[][];
+					if (route) {
+						tmpCurve.points = route.map(v => new THREE.Vector3(v[0], v[1], v[2]));
+						pts = tmpCurve.getPoints(Math.min(48, 6 + route.length * 2)).map(v => [v.x, v.y, v.z]);
+					} else {
+						// outline style: swing out along the outline of the brain and ribcage
+						const side = (v: number[]) => [v[0], v[2] - axisZ[binOf(v[1])]];
+						let dp = side(p), dq = side(q);
+						if (Math.hypot(dp[0], dp[1]) < 0.12) dp = dq;
+						if (Math.hypot(dq[0], dq[1]) < 0.12) dq = dp;
+						if (Math.hypot(dp[0], dp[1]) < 0.12) { const an = rr() * Math.PI * 2; dp = dq = [Math.cos(an), Math.sin(an)]; }
+						const f1 = 0.75 + rr() * 0.4, f2 = 0.75 + rr() * 0.4;
+						const m1 = [p[0] + (q[0] - p[0]) / 3, p[1] + (q[1] - p[1]) / 3, 0], m2 = [p[0] + (q[0] - p[0]) * 2 / 3, p[1] + (q[1] - p[1]) * 2 / 3, 0];
+						const c1 = toSkin(m1, dp[0] * 0.7 + dq[0] * 0.3, dp[1] * 0.7 + dq[1] * 0.3, f1);
+						const c2 = toSkin(m2, dp[0] * 0.3 + dq[0] * 0.7, dp[1] * 0.3 + dq[1] * 0.7, f2);
+						pts = [];
+						for (let k = 0; k <= SEG; k++) {
+							const t = k / SEG, uu = 1 - t;
+							pts.push([0, 1, 2].map(d => uu * uu * uu * p[d] + 3 * uu * uu * t * c1[d] + 3 * uu * t * t * c2[d] + t * t * t * q[d]));
 						}
-						prev = pt;
+					}
+					for (let k = 1; k < pts.length; k++) {
+						const t0 = (k - 1) / (pts.length - 1), t1 = k / (pts.length - 1);
+						nP.push(...pts[k - 1], ...pts[k]);
+						nC.push(ca.r + (cb.r - ca.r) * t0, ca.g + (cb.g - ca.g) * t0, ca.b + (cb.b - ca.b) * t0,
+							ca.r + (cb.r - ca.r) * t1, ca.g + (cb.g - ca.g) * t1, ca.b + (cb.b - ca.b) * t1);
 					}
 				}
 			});
@@ -777,6 +856,22 @@ export class BrainView extends ItemView {
 			this.nerves.frustumCulled = false;
 			this.nerves.visible = false;
 			this.world.add(this.nerves);
+
+			// blood vessels: red arteries and blue veins
+			const vs = vesselPaths(), vP: number[] = [], vC: number[] = [];
+			const red = new THREE.Color("#ff3048"), blue = new THREE.Color("#3a6dff");
+			for (const [paths, col] of [[vs.arteries, red], [vs.veins, blue]] as [Vec3[][], THREE.Color][]) for (const path of paths) {
+				const curve = new THREE.CatmullRomCurve3(path.map(v => new THREE.Vector3(v[0], v[1], v[2])));
+				const pts = curve.getPoints(path.length * 4);
+				for (let k = 1; k < pts.length; k++) { vP.push(pts[k - 1].x, pts[k - 1].y, pts[k - 1].z, pts[k].x, pts[k].y, pts[k].z); vC.push(col.r, col.g, col.b, col.r, col.g, col.b); }
+			}
+			const vgeo = new THREE.BufferGeometry();
+			vgeo.setAttribute("position", new THREE.Float32BufferAttribute(vP, 3));
+			vgeo.setAttribute("color", new THREE.Float32BufferAttribute(vC, 3));
+			this.vessels = new THREE.LineSegments(vgeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: s.vesselBrightness, depthWrite: false, blending: THREE.AdditiveBlending }));
+			this.vessels.frustumCulled = false;
+			this.vessels.visible = false;
+			this.world.add(this.vessels);
 		}
 		this.form = "";
 		this.applyForm(s.layout in LAYOUTS || s.layout === "anatomy" ? s.layout : "anatomy", true);
@@ -820,6 +915,7 @@ export class BrainView extends ItemView {
 		col.needsUpdate = true;
 		this.renderLegend();
 		this.renderActivity();
+		this.renderScan();
 	}
 
 	private renderLegend() {
@@ -849,7 +945,7 @@ export class BrainView extends ItemView {
 	// per-point positions for a form: anatomy is precomputed, the rest scatter
 	// each note's dots around the note's anchor
 	private formPositions(form: string): { pos: Float32Array; labels: Label[]; flat: boolean; stat?: string } {
-		if (form === "anatomy" || !LAYOUTS[form]) return { pos: this.anatomyPos!, labels: [], flat: false };
+		if (form === "anatomy" || !LAYOUTS[form]) return { pos: this.anatomyPos!, labels: this.anatomyLabels, flat: false };
 		const res = LAYOUTS[form](this.ctx());
 		const n = this.ownerOf.length, pos = new Float32Array(n * 3), rnd = this.pointRand!;
 		const zf = res.flat ? 0.15 : 1;
@@ -865,6 +961,7 @@ export class BrainView extends ItemView {
 	// nerves only make sense on the body, so they show in the anatomy form only
 	private syncNerves() {
 		if (this.nerves) this.nerves.visible = this.plugin.settings.showNerves && this.form === "anatomy";
+		if (this.vessels) this.vessels.visible = this.plugin.settings.showVessels && this.form === "anatomy";
 		void this.plugin.saveSettings();
 	}
 
@@ -872,6 +969,49 @@ export class BrainView extends ItemView {
 	private reframe() {
 		const f = this.form; this.form = "";
 		this.applyForm(f || this.plugin.settings.layout);
+	}
+
+	// brain scan: totals, the most-connected notes and a few insights
+	private renderScan() {
+		if (!this.scan) return;
+		this.scan.empty();
+		const st = this.plugin.settings;
+		this.scan.toggleClass("is-hidden", !st.showScan);
+		if (!st.showScan || !this.entries.length) return;
+		const notes = this.entries.filter(e => e.kind === "note");
+		const resolved = this.app.metadataCache.resolvedLinks;
+		const deg = new Map<string, number>();
+		let links = 0;
+		for (const src in resolved) for (const dst in resolved[src]) {
+			if (dst === src) continue;
+			links++; deg.set(dst, (deg.get(dst) ?? 0) + 1); deg.set(src, (deg.get(src) ?? 0) + 1);
+		}
+		this.scan.createDiv({ text: "BRAIN SCAN", cls: "mb-legend-title" });
+		const stats = this.scan.createDiv("mb-scan-stats");
+		for (const [n, l] of [[notes.length, "notes"], [links, "links"], [(2 * links / Math.max(1, notes.length)).toFixed(1), "avg links"]] as [number | string, string][]) {
+			const c = stats.createDiv("mb-scan-stat");
+			c.createDiv({ text: String(n), cls: "mb-scan-num" }); c.createDiv({ text: l, cls: "mb-scan-lab" });
+		}
+		this.scan.createDiv({ text: "MOST CONNECTED", cls: "mb-legend-title mb-scan-sub" });
+		notes.slice().sort((a, b) => (deg.get(b.id) ?? 0) - (deg.get(a.id) ?? 0)).slice(0, 5).forEach((e, i) => {
+			const it = this.scan.createDiv("mb-act-item");
+			it.createSpan({ text: String(i + 1), cls: "mb-scan-rank" });
+			it.createSpan({ text: e.title, cls: "mb-act-name" });
+			it.createSpan({ text: String(deg.get(e.id) ?? 0), cls: "mb-count" });
+			it.onclick = () => void this.app.workspace.openLinkText(e.id, "", false);
+		});
+		this.scan.createDiv({ text: "INSIGHTS", cls: "mb-legend-title mb-scan-sub" });
+		const lonely = notes.filter(e => !deg.get(e.id)).length;
+		const months = new Map<string, number>();
+		for (const e of notes) { const d = new Date(e.time); const k = d.toLocaleDateString(undefined, { year: "numeric", month: "short" }); months.set(k, (months.get(k) ?? 0) + 1); }
+		const busiest = [...months.entries()].sort((a, b) => b[1] - a[1])[0];
+		const now = new Date(), key = (d: Date) => d.toLocaleDateString(undefined, { year: "numeric", month: "short" });
+		const thisM = months.get(key(now)) ?? 0, lastM = months.get(key(new Date(now.getFullYear(), now.getMonth() - 1, 1))) ?? 0;
+		for (const line of [
+			lonely ? `${lonely} note${lonely === 1 ? "" : "s"} with no links` : "Every note is connected.",
+			busiest ? `Busiest month: ${busiest[0]} · ${busiest[1]} notes` : "",
+			`This month: ${thisM} new notes (${thisM >= lastM ? "▲" : "▼"} vs ${lastM} last month)`,
+		]) if (line) this.scan.createDiv({ text: line, cls: "mb-scan-line" });
 	}
 
 	// newest edits, like a live log: what changed, when, and its area colour
@@ -1162,6 +1302,10 @@ export class BrainView extends ItemView {
 		if (this.lineMat) this.lineMat.uniforms.uTime.value = t + eps;
 		const d = new Date(this.tMin + (this.tMax - this.tMin) * t);
 		this.dateEl.setText(d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }));
+		if (this.bigMonth) {
+			this.bigMonth.setText(d.toLocaleDateString(undefined, { year: "numeric", month: "long" }));
+			this.bigMonth.toggleClass("is-on", this.playing || t < 0.999);
+		}
 	}
 
 	private togglePlay() {

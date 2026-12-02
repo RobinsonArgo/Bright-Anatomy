@@ -11,11 +11,16 @@ A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen
 ## What's new in this fork
 
 - **Areas of your life.** Notes are grouped by area instead of folder, from rules you write ("text in the path => Area"). Each area has its own colour and goes either in the **brain** or in the **body**. Areas are listed in a side panel with counts; click one to highlight it.
-- **A skeleton.** A spine of stacked vertebrae, 12 ribs curving round to a breastbone, collarbones and a pelvis. Body areas each get whole ribs, top to bottom.
-- **The spine holds your hubs.** Your 40 most-connected notes (links in and out) run down the spine, biggest at the top and drawn larger.
-- **Nerves.** Faint connection lines for your real links, curving out along the outline of the brain and ribcage so together they fill the body. A slider sets how bright they are.
+- **A skeleton.** A real spine (7 neck, 12 chest and 5 lower-back vertebrae, discs, sacrum and tailbone), 12 ribs hanging off the chest vertebrae and curving round to a breastbone, collarbones and a pelvis. Body areas each get whole ribs, top to bottom.
+- **Your hubs are the spine.** Your 24 most-connected notes (links in and out) each become a vertebra, most-connected at the top; their paragraphs fill the bone's shape.
+- **A nervous system.** Your real links are drawn as nerves: from the ribs they run along the rib to the spine, travel the spinal cord, and branch out to the other note; brain links arc through the brain. Or switch to *Body outline*, where links swing out along the body's silhouette. Brightness slider included.
+- **Blood vessels.** A decorative circulatory system: an aorta from the heart, arteries along every rib, up the neck and branching through the brain, down to the pelvis, with veins alongside.
+- **Brain scan.** Notes, links and average links; your 5 most-connected notes; insights (unlinked notes, busiest month, this month against last).
+- **Area labels** with counts float beside each area.
+- **Time travel.** Playing the timeline shows the month in big type as the brain grows.
+- **Keyboard.** `/` jumps to search; `1`–`9` switch forms.
 - **Camera.** Framing presets (whole body, upper body, brain) and a field-of-view slider.
-- **Dots.** Brightness and saturation sliders; 5 more colour themes (Serum, Plasma, Steel, Chalk, Ember). Picking a theme recolours the areas too.
+- **Dots.** Brightness and saturation sliders; 5 more data colour themes (Serum, Plasma, Steel, Chalk, Ember) and 4 more backgrounds (Ice, Synthwave, Aurora, Classic). Picking a theme recolours the areas too.
 - **Recent changes.** A live list of the notes you edited last, with their area colour. Click to open.
 - **Hover preview.** Hovering a note shows its first couple of lines.
 - **More ways to group.** By area, by folder, by *what it is* (the note's `type` property) or by month.

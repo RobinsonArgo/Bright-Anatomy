@@ -86,3 +86,20 @@
 
 /* settings tab: area and rule editors */
 .mb-settings-text { width: 100%; font-family: var(--font-monospace); }
+
+/* brain scan */
+.mb-scan { position: absolute; top: 120px; right: 12px; z-index: 4; width: 220px; padding: 10px 12px; border-radius: 10px;
+	background: rgba(10, 14, 24, 0.72); border: 1px solid rgba(255, 255, 255, 0.08); backdrop-filter: blur(6px); font-size: 12px; }
+.mb-scan.is-hidden { display: none; }
+.mb-scan .mb-legend-title { letter-spacing: 0.12em; font-size: 10px; opacity: 0.7; margin-bottom: 6px; }
+.mb-scan .mb-scan-sub { margin-top: 10px; }
+.mb-scan-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.mb-scan-stat { text-align: center; padding: 6px 2px; border-radius: 8px; background: rgba(255, 255, 255, 0.05); }
+.mb-scan-num { font-size: 17px; font-weight: 600; }
+.mb-scan-lab { font-size: 9.5px; opacity: 0.6; letter-spacing: 0.05em; }
+.mb-scan-rank { width: 16px; height: 16px; border-radius: 4px; background: rgba(255, 255, 255, 0.12); font-size: 10px; display: inline-flex; align-items: center; justify-content: center; flex: none; }
+.mb-scan-line { opacity: 0.75; margin: 2px 0; line-height: 1.35; }
+/* big month title while the brain plays forward in time */
+.mb-bigmonth { position: absolute; top: 14%; left: 50%; transform: translateX(-50%); font-size: 34px; font-weight: 700; letter-spacing: 0.02em;
+	pointer-events: none; opacity: 0; transition: opacity 0.4s; z-index: 3; text-shadow: 0 0 18px rgba(120, 180, 255, 0.5); }
+.mb-bigmonth.is-on { opacity: 0.9; }

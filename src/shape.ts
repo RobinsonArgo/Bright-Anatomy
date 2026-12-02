@@ -61,7 +61,7 @@ const cerebellum: Region = {
 };
 
 // brainstem + spinal cord as a curve going down
-function spinePoint(t: number): Vec3 {
+export function spinePoint(t: number): Vec3 {
 	// t=0 top of brainstem, t=1 bottom of spine
 	const y = -0.15 - t * 3.4;
 	const z = -0.25 - 0.12 * Math.sin(t * Math.PI * 1.6) + 0.05 * t;
@@ -228,11 +228,41 @@ export class Snapper {
 	}
 }
 
-// the ribcage: 12 ribs hanging off the spine, curving round to the breastbone
+// a real spine: 7 neck (cervical), 12 chest (thoracic) and 5 lower-back (lumbar) vertebrae, then the sacrum
+export const VERTEBRAE = 24;
+export function vertT(v: number) { return 0.17 + (v + 0.5) / (VERTEBRAE + 2) * 0.83; }
+export function vertSize(v: number) { return v < 7 ? 0.05 + v * 0.002 : v < 19 ? 0.064 + (v - 7) * 0.0025 : 0.094 + (v - 19) * 0.004; }
+export function vertebraCenter(v: number): Vec3 { const c = spinePoint(vertT(v)), R = vertSize(v); return [0, c[1], c[2] + R]; }
+// a point on vertebra v: the round body in front, the arch around the cord, the spike behind, the wings to the sides
+export function vertebraPoint(v: number, r: () => number): Vec3 {
+	const c = spinePoint(vertT(v)), R = vertSize(v), h = R * 0.6, k = r();
+	if (k < 0.45) {
+		const a = r() * Math.PI * 2, rr = R * Math.sqrt(r());
+		return [Math.cos(a) * rr, c[1] + (r() - 0.5) * h, c[2] + R + Math.sin(a) * rr * 0.8];
+	}
+	if (k < 0.62) {
+		const a = r() * Math.PI * 2;
+		return [Math.cos(a) * R * 0.55, c[1] + (r() - 0.5) * h * 0.5, c[2] - 0.01 + Math.sin(a) * R * 0.45];
+	}
+	if (k < 0.8) {
+		const s = r();
+		return [(r() - 0.5) * 0.012, c[1] - s * R * (v < 7 ? 0.5 : v < 19 ? 1.1 : 0.6), c[2] - R * 0.45 - s * R * 1.5];
+	}
+	const side = r() < 0.5 ? -1 : 1, s = r();
+	return [side * (R * 0.5 + s * R * 1.3), c[1] + (r() - 0.5) * 0.012, c[2] - R * 0.15 - s * R * 0.35];
+}
+// the sacrum: a shield-shaped bone below the last vertebra, then the tailbone
+function sacrumPoint(r: () => number): Vec3 {
+	const t0 = vertT(VERTEBRAE - 1) + 0.025, s = r(), t = t0 + s * (1.02 - t0), c = spinePoint(Math.min(1, t));
+	const w = (1 - s) * 0.16 + 0.015;
+	return [(r() - 0.5) * 2 * w, c[1] - (t > 1 ? (t - 1) * 3.4 : 0), c[2] + 0.06 * (1 - s) + gauss(r) * 0.01];
+}
+
+// the ribcage: 12 ribs hanging off the thoracic vertebrae, curving round to the breastbone
 export const RIBS = 12;
 export function ribPoint(i: number, s: number, side: number): Vec3 {
 	// i: rib 0 (top) to 11; s: 0 at the spine, 1 at the front
-	const t = 0.24 + (i / (RIBS - 1)) * 0.42;
+	const t = vertT(7 + i);
 	const c = spinePoint(t);
 	const f = (i + 1) / (RIBS + 1);
 	const W = 0.4 + 0.62 * Math.sin(Math.PI * Math.min(1, f * 1.1));
@@ -294,16 +324,13 @@ export function bodyPoints(count: number, seed = 11): Float32Array {
 			const side = r() < 0.5 ? -1 : 1, s = r();
 			p = [side * s * 1.0, top[1] + 0.12 + 0.06 * s, top[2] - 0.35 * s + gauss(r) * 0.01];
 		} else if (k < 0.88) {
-			// the spine as a ladder of vertebrae: a ring for each bone, with a short bar out to each side
-			const v = Math.floor(r() * 30), t = 0.17 + (v + 0.5) / 30 * 0.83, c = spinePoint(t);
-			const wv = 0.07 + 0.03 * Math.sin(Math.PI * Math.min(1, t * 1.2));
-			if (r() < 0.6) {
-				const a = r() * Math.PI * 2;
-				p = [Math.cos(a) * wv, c[1] + gauss(r) * 0.006, c[2] + Math.sin(a) * wv * 0.8];
-			} else {
-				const side = r() < 0.5 ? -1 : 1, s2 = r();
-				p = [side * (wv + s2 * 0.11), c[1] + gauss(r) * 0.005, c[2] - 0.04 - s2 * 0.03];
-			}
+			// the spine: 24 vertebrae, thin discs between them, the sacrum and tailbone
+			const q = r();
+			if (q < 0.78) p = vertebraPoint(Math.floor(r() * VERTEBRAE), r);
+			else if (q < 0.88) {
+				const v = Math.floor(r() * (VERTEBRAE - 1)), c = spinePoint((vertT(v) + vertT(v + 1)) / 2), R = vertSize(v), a = r() * Math.PI * 2;
+				p = [Math.cos(a) * R * 0.9, c[1], c[2] + R + Math.sin(a) * R * 0.7];
+			} else p = sacrumPoint(r);
 		} else {
 			// pelvis: a wide bowl at the bottom of the spine
 			const c = spinePoint(0.96), a = r() * Math.PI * 2, k2 = 0.75 + 0.25 * r();
@@ -331,4 +358,59 @@ export function spherePoint(center: Vec3, radius: number, u: Vec3, r: () => numb
 	const sz = z * Math.sqrt(1 - x * x / 2 - y * y / 2 + x * x * y * y / 3);
 	const j = 0.04 * radius;
 	return [center[0] + sx * radius + (r() - 0.5) * j, center[1] + sy * radius + (r() - 0.5) * j, center[2] + sz * radius + (r() - 0.5) * j];
+}
+
+// the circulatory system: an aorta from the heart, arteries along every rib, up the neck into the brain and down to the
+// pelvis; veins running alongside. Decoration only: they show the body is alive, not your links.
+export function vesselPaths(seed = 21): { arteries: Vec3[][]; veins: Vec3[][] } {
+	const r = rng(seed);
+	const arteries: Vec3[][] = [], veins: Vec3[][] = [];
+	const front = ribPoint(4, 1, 1), back = spinePoint(vertT(11));
+	const heart: Vec3 = [0.12, front[1] + 0.05, (front[2] + back[2]) / 2 + 0.05];
+	const cordFront = (t: number, dx: number): Vec3 => { const c = spinePoint(t); return [dx, c[1], c[2] + 0.2]; };
+	// brain branches: wandering, forking paths that stay inside the brain's shell
+	const inBrain = (p: Vec3): Vec3 => {
+		const c = [0, 0.12, 0], R = [0.92, 0.72, 0.95];
+		const d = Math.hypot((p[0] - c[0]) / R[0], (p[1] - c[1]) / R[1], (p[2] - c[2]) / R[2]);
+		return d > 0.97 ? [c[0] + (p[0] - c[0]) * 0.97 / d, c[1] + (p[1] - c[1]) * 0.97 / d, c[2] + (p[2] - c[2]) * 0.97 / d] : p;
+	};
+	const branch = (out: Vec3[][], start: Vec3, dir: Vec3, len: number, depth: number) => {
+		const path: Vec3[] = [start];
+		let p = start, d = dir;
+		const steps = 6;
+		for (let i = 0; i < steps; i++) {
+			d = [d[0] + gauss(r) * 0.35, d[1] + gauss(r) * 0.35, d[2] + gauss(r) * 0.35];
+			const n = Math.hypot(d[0], d[1], d[2]) || 1; d = [d[0] / n, d[1] / n, d[2] / n];
+			p = inBrain([p[0] + d[0] * len / steps, p[1] + d[1] * len / steps, p[2] + d[2] * len / steps]);
+			path.push(p);
+			if (depth > 0 && i > 1 && r() < 0.35) branch(out, p, [d[0] + gauss(r), d[1] + gauss(r), d[2] + gauss(r)], len * 0.6, depth - 1);
+		}
+		out.push(path);
+	};
+	for (const [out, dx] of [[arteries, 0.0], [veins, 0.07]] as [Vec3[][], number][]) {
+		const h: Vec3 = [heart[0] + dx, heart[1] - dx * 0.5, heart[2]];
+		// aorta (or vena cava): up from the heart, arching back, down the front of the spine
+		const trunk: Vec3[] = [h, [h[0] - 0.03, h[1] + 0.22, h[2] - 0.05], [dx * 0.5, h[1] + 0.28, cordFront(vertT(7), 0)[2] + 0.02]];
+		for (let t = vertT(8); t <= vertT(VERTEBRAE - 1); t += 0.03) trunk.push(cordFront(t, dx * 0.6 + 0.03));
+		out.push(trunk);
+		// down to each side of the pelvis and on toward the legs
+		const end = trunk[trunk.length - 1];
+		for (const side of [-1, 1]) out.push([end, [side * 0.25, end[1] - 0.25, end[2] + 0.05], [side * 0.45, end[1] - 0.55, end[2] + 0.1], [side * 0.5, end[1] - 0.85, end[2] + 0.12]]);
+		// along every rib
+		for (let i = 0; i < RIBS; i++) for (const side of [-1, 1]) {
+			const p: Vec3[] = [];
+			for (let s = 0.04; s <= 0.92; s += 0.08) { const q = ribPoint(i, s, side); p.push([q[0], q[1] - 0.022 - dx * 0.15, q[2]]); }
+			out.push(p);
+		}
+		// up both sides of the neck into the brain, then branching through it
+		for (const side of [-1, 1]) {
+			const arch = trunk[2];
+			const neckTop: Vec3 = [side * (0.09 + dx * 0.4), -0.45, -0.1];
+			out.push([arch, [side * 0.07, arch[1] + 0.2, arch[2] - 0.05], [side * 0.09, (arch[1] - 0.45) / 2 - 0.1, -0.12], neckTop]);
+			for (let b = 0; b < 4; b++) branch(out, neckTop, [side * (0.3 + r() * 0.5), 1, (r() - 0.5) * 1.4], 0.8, 2);
+			// to the shoulders
+			out.push([arch, [side * 0.35, arch[1] + 0.12, arch[2] - 0.1], [side * 0.9, arch[1] + 0.05, arch[2] - 0.3]]);
+		}
+	}
+	return { arteries, veins };
 }
