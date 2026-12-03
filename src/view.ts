@@ -403,7 +403,7 @@ export class BrainView extends ItemView {
 		range("Speed", 0.1, 4, 0.1, () => s.rotateSpeed, v => { s.rotateSpeed = v; });
 
 		section("DATA");
-		check("Claude Code chats", () => s.includeChats, v => { s.includeChats = v; void this.build(false); });
+		check("Claude Code and Codex chats", () => s.includeChats, v => { s.includeChats = v; void this.build(false); });
 		const eng = row("Similarity").createEl("select");
 		eng.createEl("option", { text: "Words (built-in)", value: "tfidf" });
 		eng.createEl("option", { text: "Ollama embeddings", value: "ollama" });
@@ -538,7 +538,7 @@ export class BrainView extends ItemView {
 		this.status("Reading vault…");
 		let entries = await collectNotes(this.app, s);
 		if (s.includeChats) {
-			this.status("Reading Claude Code history…");
+			this.status("Reading Claude Code and Codex history…");
 			await sleep(20);
 			try { entries = entries.concat(collectChats()); } catch (e) { console.error("brainiac chats", e); }
 		}
@@ -620,7 +620,7 @@ export class BrainView extends ItemView {
 		// the rest share the nerve tree in slices
 		type Slot = { snap?: Snapper; region?: Region; slice: number; of: number; lo?: number; hi?: number };
 		const assign = new Map<string, Slot>();
-		const folders = names.filter(n => n !== "Claude chats");
+		const folders = names.filter(n => n !== "AI chats");
 		// dots per group decide how much brain each one gets
 		const dots = new Map<string, number>();
 		for (const e of entries) dots.set(e.group, (dots.get(e.group) ?? 0) + e.parts.length + 1);
@@ -684,7 +684,7 @@ export class BrainView extends ItemView {
 			else shared.push(f);
 		});
 		shared.forEach((n, j) => assign.set(n, { region: regionByName("nerves"), slice: j, of: shared.length }));
-		if (counts.has("Claude chats")) assign.set("Claude chats", { region: regionByName("spine"), slice: 0, of: 1 });
+		if (counts.has("AI chats")) assign.set("AI chats", { region: regionByName("spine"), slice: 0, of: 1 });
 
 		// chats run down the spine in time order
 		const chatRank = new Map<string, number>();
@@ -1375,7 +1375,7 @@ export class BrainView extends ItemView {
 			it.createDiv({ text: e.title, cls: "mb-hub-name" });
 			it.createDiv({ text: `${new Date(e.time).toLocaleDateString()} · ${e.parts.length} ${e.kind === "chat" ? "messages" : "paragraphs"}`, cls: "mb-hub-sub" });
 			it.onclick = async () => {
-				if (e.kind === "chat") { await navigator.clipboard.writeText(`claude --resume ${e.resume}`); new Notice(`Copied: claude --resume ${e.resume}`); return; }
+				if (e.kind === "chat") { await navigator.clipboard.writeText(e.resume!); new Notice(`Copied: ${e.resume}`); return; }
 				const f = this.app.vault.getAbstractFileByPath(e.id);
 				if (f instanceof TFile) await this.app.workspace.getLeaf("tab").openFile(f);
 			};
@@ -1392,7 +1392,7 @@ export class BrainView extends ItemView {
 		head.createDiv({ text: "When you wrote", cls: "mb-hub-title" });
 		const close = head.createEl("button", { text: "×", cls: "mb-hub-close" });
 		close.onclick = () => { el.removeClass("is-open"); };
-		el.createDiv({ text: "Dots per month: notes and their paragraphs vs. messages you typed to Claude. Click a month to light it up in the brain.", cls: "mb-hub-meta" });
+		el.createDiv({ text: "Dots per month: notes and their paragraphs vs. messages you typed to Claude Code or Codex. Click a month to light it up in the brain.", cls: "mb-hub-meta" });
 		const mk = (t: number) => { const d = new Date(t); return d.getFullYear() * 12 + d.getMonth(); };
 		const m0 = mk(this.tMin), m1 = mk(this.tMax), M = Math.max(1, m1 - m0 + 1);
 		const notes = new Array<number>(M).fill(0), chats = new Array<number>(M).fill(0);
@@ -1629,8 +1629,8 @@ export class BrainView extends ItemView {
 		if (p < 0) return;
 		const en = this.entries[this.ownerOf[p]];
 		if (en.kind === "chat") {
-			await navigator.clipboard.writeText(`claude --resume ${en.resume}`);
-			new Notice(`Copied: claude --resume ${en.resume}`);
+			await navigator.clipboard.writeText(en.resume!);
+			new Notice(`Copied: ${en.resume}`);
 			return;
 		}
 		const f = this.app.vault.getAbstractFileByPath(en.id);

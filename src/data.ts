@@ -6,7 +6,7 @@ import { UMAP } from "umap-js";
 import { rng } from "./shape";
 
 export interface Entry {
-	id: string; // vault path, or "claude:<sessionId>"
+	id: string; // vault path, or "claude:<sessionId>" / "codex:<sessionId>"
 	kind: "note" | "chat";
 	title: string;
 	group: string;
@@ -15,7 +15,7 @@ export interface Entry {
 	parts: string[]; // one label per real paragraph (notes) or message (chats); each becomes a dot
 	links: string[]; // ids this entry links to
 	text: string; // embedding text only, never displayed
-	resume?: string; // claude session id
+	resume?: string; // command that reopens the chat
 }
 
 export interface BrainSettings {
@@ -58,7 +58,7 @@ export interface BrainSettings {
 }
 
 export const DEFAULT_SETTINGS: BrainSettings = {
-	includeChats: false, // reads ~/.claude outside the vault, so opt-in
+	includeChats: false, // reads ~/.claude and ~/.codex outside the vault, so opt-in
 	engine: "tfidf",
 	ollamaModel: "nomic-embed-text",
 	excluded: "",
@@ -220,7 +220,7 @@ export async function collectNotes(app: App, s: BrainSettings): Promise<Entry[]>
 	return out;
 }
 
-// Claude Code history: one entry per session, one dot per message the user typed.
+// Claude Code and Codex history: one entry per session, one dot per message the user typed.
 // parsed files are cached by mtime+size for the life of the app
 // the few fields of a Claude Code transcript line we read
 interface ChatLine {
@@ -234,8 +234,8 @@ interface ChatLine {
 const chatCache = new Map<string, { mtime: number; size: number; entry: Entry | null }>();
 export function collectChats(): Entry[] {
 	const root = path.join(os.homedir(), ".claude", "projects");
-	if (!fs.existsSync(root)) return [];
-	const out: Entry[] = [];
+	const out = collectCodex();
+	if (!fs.existsSync(root)) return out;
 	for (const proj of fs.readdirSync(root)) {
 		if (proj.includes("private-tmp") || proj === "-") continue; // sdk scratch runs
 		const dir = path.join(root, proj);
@@ -275,16 +275,80 @@ export function collectChats(): Entry[] {
 				id: "claude:" + n.replace(/\.jsonl$/, ""),
 				kind: "chat",
 				title: label,
-				group: "Claude chats",
+				group: "AI chats",
 				time: time || st.mtimeMs,
 				clock: true,
 				parts: msgTimes.slice(0, MAX_PARTS),
 				links: [],
 				text: scrub(`${projName} ${title} ${texts.join(" ")}`).slice(0, 4000),
-				resume: n.replace(/\.jsonl$/, ""),
+				resume: "claude --resume " + n.replace(/\.jsonl$/, ""),
 			});
 			chatCache.set(fp, { mtime: st.mtimeMs, size: st.size, entry: out[out.length - 1] });
 		}
+	}
+	return out;
+}
+
+// Codex CLI history (~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl and ~/.codex/archived_sessions):
+// same entries as Claude Code chats
+interface CodexLine {
+	type?: string;
+	timestamp?: string;
+	payload?: { type?: string; role?: string; id?: string; content?: { type?: string; text?: string }[] };
+}
+function jsonlFiles(dir: string, out: string[] = []): string[] {
+	let items: fs.Dirent[] = [];
+	try { items = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
+	for (const d of items) {
+		const p = path.join(dir, d.name);
+		if (d.isDirectory()) jsonlFiles(p, out);
+		else if (d.name.endsWith(".jsonl")) out.push(p);
+	}
+	return out;
+}
+export function collectCodex(): Entry[] {
+	const home = path.join(os.homedir(), ".codex");
+	const out: Entry[] = [];
+	for (const fp of jsonlFiles(path.join(home, "sessions")).concat(jsonlFiles(path.join(home, "archived_sessions")))) {
+		let st: fs.Stats;
+		try { st = fs.statSync(fp); } catch { continue; }
+		const hit = chatCache.get(fp);
+		if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) { if (hit.entry) out.push(hit.entry); continue; }
+		let raw = "";
+		try { raw = fs.readFileSync(fp, "utf8"); } catch { continue; }
+		let id = "", first = "", time = 0, texts: string[] = [], users = 0;
+		const msgTimes: string[] = [];
+		for (const line of raw.split("\n")) {
+			// cheap filters first: the session line, then messages the user typed
+			const isMeta = line.includes('"session_meta"');
+			if (!isMeta && !(line.includes('"response_item"') && line.includes('"role":"user"'))) continue;
+			let j: CodexLine;
+			try { j = JSON.parse(line) as CodexLine; } catch { continue; }
+			if (j.type === "session_meta") { id = j.payload?.id ?? ""; continue; }
+			if (j.type !== "response_item" || j.payload?.type !== "message" || j.payload.role !== "user") continue;
+			const t = (j.payload.content ?? []).filter(b => b.type === "input_text").map(b => b.text ?? "").join(" ").trim();
+			// skip what Codex adds on its own (environment, AGENTS.md instructions)
+			if (!t || t.startsWith("<") || t.startsWith("# AGENTS.md")) continue;
+			users++;
+			msgTimes.push(j.timestamp ? `message ${users} · ${new Date(j.timestamp).toLocaleString()}` : `message ${users}`);
+			if (!time && j.timestamp) time = new Date(j.timestamp).getTime();
+			if (!first) first = t;
+			if (texts.join(" ").length < 3000) texts.push(t);
+		}
+		if (!id || users < 2 || !first) { chatCache.set(fp, { mtime: st.mtimeMs, size: st.size, entry: null }); continue; }
+		out.push({
+			id: "codex:" + id,
+			kind: "chat",
+			title: scrub(first).replace(/\s+/g, " ").slice(0, 90),
+			group: "AI chats",
+			time: time || st.mtimeMs,
+			clock: true,
+			parts: msgTimes.slice(0, MAX_PARTS),
+			links: [],
+			text: scrub(`codex ${texts.join(" ")}`).slice(0, 4000),
+			resume: "codex resume " + id,
+		});
+		chatCache.set(fp, { mtime: st.mtimeMs, size: st.size, entry: out[out.length - 1] });
 	}
 	return out;
 }

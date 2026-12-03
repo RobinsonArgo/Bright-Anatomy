@@ -86,7 +86,7 @@ Then open Obsidian and click the brain icon in the ribbon, or run **Open brain v
 
 - **No telemetry, no accounts, nothing sent anywhere** by default. Everything runs inside Obsidian.
 - **Optional Ollama embeddings** (off by default) send note text to an Ollama server on your own computer (`localhost:11434`).
-- **Optional Claude Code chats** (off by default) read `~/.claude/projects/*.jsonl` to draw your chats down the spine. Read only.
+- **Optional Claude Code and Codex chats** (off by default) read `~/.claude/projects/*.jsonl` and `~/.codex/sessions` (plus `~/.codex/archived_sessions`) to draw your chats down the spine. Read only.
 - **Shown on screen:** titles, headings, areas, dates, and (in the hover preview) the first lines of a note. Files with names like "API key", "token", "password", "secret" or "credential" are skipped.
 
 ## Build
