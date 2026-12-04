@@ -142,6 +142,7 @@ export class BrainView extends ItemView {
 	private fire?: THREE.Points;
 	private flashes: { e: number; life: number }[] = [];
 	private sparks: { l: number; fwd: boolean; t: number; speed: number; hops: number }[] = [];
+	private fireOdds?: { n: number; notes: number[]; cum: number[]; total: number };
 	private stars?: THREE.Points;
 	private scanBtn!: HTMLElement;
 	private bigMonth!: HTMLElement;
@@ -971,7 +972,7 @@ export class BrainView extends ItemView {
 				for (let k = 1; k < n; k++) { const c = spinePoint(A.t + (B.t - A.t) * k / n); cord.push([c[0] + ox, c[1], c[2] + oz]); }
 				return [...A.pts, ...cord, ...B.pts.slice().reverse()];
 			};
-			this.nerveOf = new Map(); this.linkSegs = []; this.linksOf = new Map(); this.flashes = []; this.sparks = [];
+			this.nerveOf = new Map(); this.linkSegs = []; this.linksOf = new Map(); this.flashes = []; this.sparks = []; this.fireOdds = undefined;
 			const tmpCurve = new THREE.CatmullRomCurve3();
 			const ARTERY = new THREE.Color("#ff3048"), VEIN = new THREE.Color("#3a6dff"), NERVE = new THREE.Color("#ffd98a");
 			entries.forEach((e, i) => {
@@ -1032,13 +1033,13 @@ export class BrainView extends ItemView {
 			this.nerveHi.frustumCulled = false; this.nerveHi.visible = false;
 			this.world.add(this.nerveHi);
 
-			const MAXF = 420, fgeo = new THREE.BufferGeometry();
+			const MAXF = 1600, fgeo = new THREE.BufferGeometry();
 			fgeo.setAttribute("position", new THREE.Float32BufferAttribute(new Float32Array(MAXF * 3), 3));
 			fgeo.setAttribute("aLife", new THREE.Float32BufferAttribute(new Float32Array(MAXF), 1));
 			fgeo.setAttribute("aColor", new THREE.Float32BufferAttribute(new Float32Array(MAXF * 3), 3));
 			this.fire = new THREE.Points(fgeo, new THREE.ShaderMaterial({
 				vertexShader: FIRE_VERT, fragmentShader: FIRE_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-				uniforms: { uPix: { value: this.renderer?.getPixelRatio() ?? 1 }, uSize: { value: 70 } },
+				uniforms: { uPix: { value: this.renderer?.getPixelRatio() ?? 1 }, uSize: { value: 120 } },
 			}));
 			this.fire.frustumCulled = false;
 			this.world.add(this.fire);
@@ -1592,28 +1593,42 @@ export class BrainView extends ItemView {
 		const startAt = (e: number, hops: number) => {
 			this.flashes.push({ e, life: 1 });
 			const ls = this.linksOf.get(e);
-			if (ls?.length && this.sparks.length < 260) {
+			if (ls?.length && this.sparks.length < 380) {
 				const l = ls[Math.floor(Math.random() * ls.length)];
 				this.sparks.push({ l, fwd: this.linkSegs[l].i === e, t: 0, speed: (0.012 + Math.random() * 0.012) * s.firingRate, hops });
 			}
 		};
-		// new firings start at random linked notes; busier at higher rates
-		const starts = Math.random() < 0.35 * s.firingRate ? 1 + (Math.random() < 0.3 ? 1 : 0) : 0;
-		for (let k = 0; k < starts; k++) {
-			const l = this.linkSegs[Math.floor(Math.random() * this.linkSegs.length)];
-			startAt(Math.random() < 0.5 ? l.i : l.j, 0);
+		// new firings start at linked notes, picked in proportion to how many links each has (squared, so hubs
+		// clearly fire most); about one a frame at the default rate, more at higher rates
+		if (!this.fireOdds || this.fireOdds.n !== this.linkSegs.length) {
+			const notes = [...this.linksOf.keys()], cum: number[] = [];
+			let acc = 0;
+			for (const e of notes) { const d = this.linksOf.get(e)!.length; acc += d * d; cum.push(acc); }
+			this.fireOdds = { n: this.linkSegs.length, notes, cum, total: acc };
+		}
+		const fo = this.fireOdds;
+		let starts = 1.1 * s.firingRate;
+		while (starts > 0 && fo.total > 0) {
+			if (Math.random() < starts) {
+				const x = Math.random() * fo.total;
+				let lo = 0, hi = fo.cum.length - 1;
+				while (lo < hi) { const m = (lo + hi) >> 1; if (fo.cum[m] < x) lo = m + 1; else hi = m; }
+				startAt(fo.notes[lo], 0);
+			}
+			starts -= 1;
 		}
 		const next: typeof this.sparks = [];
 		for (const sp of this.sparks) {
 			sp.t += sp.speed;
 			if (sp.t >= 1) {
 				const L = this.linkSegs[sp.l], end = sp.fwd ? L.j : L.i;
-				if (sp.hops < 4 && Math.random() < 0.6) startAt(end, sp.hops + 1);
+				const deg = this.linksOf.get(end)?.length ?? 0; // busier notes pass the signal on more often
+				if (sp.hops < 5 && Math.random() < Math.min(0.85, 0.4 + 0.05 * deg)) startAt(end, sp.hops + 1);
 				else this.flashes.push({ e: end, life: 1 });
 			} else next.push(sp);
 		}
 		this.sparks = next;
-		this.flashes = this.flashes.map(f => ({ e: f.e, life: f.life - 0.03 * Math.max(0.5, s.firingRate) })).filter(f => f.life > 0).slice(-150);
+		this.flashes = this.flashes.map(f => ({ e: f.e, life: f.life - 0.03 * Math.max(0.5, s.firingRate) })).filter(f => f.life > 0).slice(-300);
 		const g = fire.geometry, PA = g.getAttribute("position") as THREE.BufferAttribute, LA = g.getAttribute("aLife") as THREE.BufferAttribute, CA = g.getAttribute("aColor") as THREE.BufferAttribute;
 		const pa = PA.array as Float32Array, la = LA.array as Float32Array, ca = CA.array as Float32Array;
 		let n = 0;
@@ -1622,14 +1637,21 @@ export class BrainView extends ItemView {
 			if (n >= MAX) break;
 			const p = this.primaryIdx[f.e], c = this.groups[this.gIdx[f.e]].color;
 			pa[n * 3] = pos[p * 3]; pa[n * 3 + 1] = pos[p * 3 + 1]; pa[n * 3 + 2] = pos[p * 3 + 2];
-			la[n] = f.life * 1.1; ca[n * 3] = c.r; ca[n * 3 + 1] = c.g; ca[n * 3 + 2] = c.b; n++;
+			const deg = this.linksOf.get(f.e)?.length ?? 1; // hubs flash bigger
+			la[n] = f.life * (1.1 + 0.35 * Math.log2(1 + deg)); ca[n * 3] = c.r; ca[n * 3 + 1] = c.g; ca[n * 3 + 2] = c.b; n++;
 		}
+		// each spark is a bright head with a fading tail behind it, drawn along the link's own path
 		for (const sp of this.sparks) {
-			if (n >= MAX) break;
-			const L = this.linkSegs[sp.l], segs = L.b - L.a, tt = sp.fwd ? sp.t : 1 - sp.t;
-			const x = tt * segs, k = Math.min(segs - 1, Math.floor(x)), f = x - k, o = (L.a + k) * 6;
-			for (let d = 0; d < 3; d++) pa[n * 3 + d] = P[o + d] + (P[o + 3 + d] - P[o + d]) * f;
-			la[n] = 0.55; ca[n * 3] = 1; ca[n * 3 + 1] = 0.92; ca[n * 3 + 2] = 0.75; n++;
+			const L = this.linkSegs[sp.l], segs = L.b - L.a;
+			for (let q = 0; q < 4; q++) {
+				if (n >= MAX) break;
+				const back = sp.t - q * 0.035;
+				if (back < 0) break;
+				const tt = sp.fwd ? back : 1 - back;
+				const x = tt * segs, k = Math.min(segs - 1, Math.floor(x)), f = x - k, o = (L.a + k) * 6;
+				for (let d = 0; d < 3; d++) pa[n * 3 + d] = P[o + d] + (P[o + 3 + d] - P[o + d]) * f;
+				la[n] = 0.9 * (1 - q * 0.22); ca[n * 3] = 1; ca[n * 3 + 1] = 0.92; ca[n * 3 + 2] = 0.75; n++;
+			}
 		}
 		for (let k = n; k < MAX; k++) la[k] = 0;
 		PA.needsUpdate = LA.needsUpdate = CA.needsUpdate = true;

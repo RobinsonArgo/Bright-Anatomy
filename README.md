@@ -30,7 +30,7 @@ A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen
 - **Recent changes.** A live list of the notes you edited last, with their area colour. Click to open.
 - **Hover preview.** Hovering a note shows its first couple of lines.
 - **More ways to group.** By area, by folder, by *what it is* (the note's `type` property) or by month.
-- **Neurons firing.** Notes flash and sparks run along their nerves to the notes they link to, which can fire on in a chain, like a living brain. A speed slider and an on/off switch.
+- **Neurons firing.** Notes flash and sparks with glowing tails run along the paths of their links to the notes they link to, which can fire on in a chain, like a living brain. Notes with more links fire more often, flash bigger and pass the signal on more often. A speed slider and an on/off switch.
 - **Links are the nervous system.** One *Links* switch: in the body your links are nerves; in other forms, straight lines. Hover a note to light up all of its nerves.
 - **Arrangement.** Slide between the body and any other form (*Blend into*), with every dot travelling between its two places.
 - **Colour modes.** Areas, Spectrum or Quiet; a body glow colour; counts on labels on or off; a starfield behind it all.
