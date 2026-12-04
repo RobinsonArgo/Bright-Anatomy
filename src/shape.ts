@@ -272,38 +272,79 @@ export function bridgePoint(s: number, r: () => number): Vec3 {
 	return [x, c[1] + Math.sin(a) * rr * h + (1 - stalk) * x * x * 1.2, c[2] + gauss(r) * h * 0.5];
 }
 
-// the body: a nervous system like a tree's roots. Nerves leave the spinal cord on both sides at every level and fork
-// as they fan out and down, filling the outline of a torso
-export const BRANCHES = 16; // per side
-export const TWIGS = 2; // forks each side of the main nerve: twig runs from -TWIGS (upper) to TWIGS (lower)
-export function branchT(i: number) { return 0.2 + (i + 0.5) / BRANCHES * 0.76; }
-// half-width of the torso at spine height t: widest across the chest, closing in toward the bottom like a teardrop
-function torsoW(t: number) { return 0.2 + 0.95 * Math.exp(-Math.pow((t - 0.42) / 0.3, 2)); }
-// a point on nerve i: s from the cord (0) to the tip (1); forks open at a third of the way out and again at two thirds
-export function branchPoint(i: number, s: number, side: number, twig: number): Vec3 {
-	const t = branchT(i), c = spinePoint(t), W = torsoW(t);
-	const f1 = Math.max(0, s - 0.3), f2 = Math.max(0, s - 0.64), k = Math.sign(twig);
-	const spread = k * (0.5 * f1 + (Math.abs(twig) >= TWIGS ? 0.45 : -0.2) * f2);
-	const depth = (i % 2 ? 1 : -1) * 0.35 * spread + 0.3 * W * Math.sin(Math.PI * 0.6 * s);
-	// nerves run out and down, steeper lower on the body, and fan apart where they fork
-	return [
-		side * W * s * (1 - 0.25 * Math.abs(spread)) + 0.015 * Math.sin(s * 9 + i),
-		c[1] - (0.75 - 0.35 * t) * Math.pow(s, 1.3) - spread * 0.55,
-		c[2] + 0.04 + depth,
-	];
+// the body: a nervous system grown like a tree's roots. Roots leave the spinal cord on both sides at every level, run out,
+// droop under their own weight and split again and again into long thin tips; lower roots are longer, so the body
+// widens toward the bottom. Grown once from a fixed seed, so it looks the same every open
+export const ROOTS = 16; // per side
+export interface Nerve { pts: Vec3[]; parent: number; at: number; root: number; side: number; depth: number; len: number }
+export function rootT(i: number) { return 0.21 + (i + 0.5) / ROOTS * 0.74; }
+const norm = (v: Vec3): Vec3 => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
+function growTree(): Nerve[] {
+	const r = rng(29), out: Nerve[] = [];
+	const grow = (p0: Vec3, dir: Vec3, len: number, depth: number, parent: number, at: number, root: number, side: number) => {
+		const steps = Math.max(5, Math.round(len / 0.045)), pts: Vec3[] = [p0], me = out.length;
+		out.push({ pts, parent, at, root, side, depth, len });
+		const kids: [number, Vec3][] = [];
+		let p = p0, d = dir;
+		for (let k = 1; k <= steps; k++) {
+			// each step bends toward straight down, twigs more than roots, and wanders a little
+			d = norm([d[0] + gauss(r) * 0.07, d[1] - (0.026 + 0.02 * depth) + gauss(r) * 0.03, d[2] + gauss(r) * 0.07]);
+			p = [p[0] + d[0] * len / steps, p[1] + d[1] * len / steps, p[2] + d[2] * len / steps];
+			pts.push(p);
+			if (depth < 3 && k > steps * 0.2 && k < steps * 0.9 && r() < (depth === 0 ? 0.3 : 0.22)) kids.push([k, d]);
+		}
+		for (const [k, kd] of kids)
+			grow(pts[k], norm([kd[0] + side * (0.15 + 0.4 * r()), kd[1] - 0.2 - 0.3 * r(), kd[2] + gauss(r) * 0.6]), len * (0.4 + 0.3 * r()), depth + 1, me, k, root, side);
+	};
+	for (let i = 0; i < ROOTS; i++) for (const side of [-1, 1]) {
+		const t = rootT(i) + (r() - 0.5) * 0.025, c = spinePoint(t), a = 0.2 + 0.85 * t;
+		grow([side * 0.02, c[1], c[2]], norm([side * Math.cos(a), -Math.sin(a), gauss(r) * 0.3]), (0.55 + 0.6 * t) * (0.85 + 0.3 * r()), 0, -1, 0, i, side);
+	}
+	// below the cord, a horse's tail of nerves (the cauda equina) hangs almost straight down, carrying the line to the bottom
+	for (const side of [-1, 1]) for (let j = 0; j < 3; j++)
+		grow(spinePoint(0.97 + j * 0.01), norm([side * (0.06 + 0.08 * j), -1, gauss(r) * 0.08]), 1.0 + 0.2 * r(), 1, -1, 0, ROOTS - 1, side);
+	return out;
 }
-// where a body note sits: u[1] picks the nerve (top to bottom), u[0] the side and how far out, u[2] the fork
+export const TREE = growTree();
+// every nerve of one root (level i, one side) with running lengths, so notes spread evenly along the whole root
+const SUBTREES = new Map<string, { n: number[]; end: number[]; total: number }>();
+TREE.forEach((nv, n) => {
+	const key = nv.root + ":" + nv.side;
+	let st = SUBTREES.get(key);
+	if (!st) SUBTREES.set(key, st = { n: [], end: [], total: 0 });
+	st.total += nv.len; st.n.push(n); st.end.push(st.total);
+});
+// a point s (0 at its start, 1 at its tip) along nerve n
+export function nervePoint(n: number, s: number): Vec3 {
+	const pts = TREE[n].pts, f = Math.min(1, Math.max(0, s)) * (pts.length - 1), i = Math.min(pts.length - 2, Math.floor(f)), u = f - i;
+	return [0, 1, 2].map(k => pts[i][k] + (pts[i + 1][k] - pts[i][k]) * u) as Vec3;
+}
+// the way back from s on nerve n to the spinal cord: down its own nerve, then each parent's, to where the root leaves the cord
+export function nerveBack(n: number, s: number): Vec3[] {
+	const out: Vec3[] = [];
+	let nv = TREE[n], k = Math.min(1, Math.max(0, s)) * (nv.pts.length - 1);
+	for (;;) {
+		for (let j = Math.floor(k); j >= 0; j -= 3) out.push(nv.pts[j]);
+		if (nv.parent < 0) break;
+		k = nv.at; nv = TREE[nv.parent];
+	}
+	out.push(nv.pts[0]);
+	return out;
+}
+// where a body note sits: u[1] picks the root (top to bottom), u[0] the side, u[2] how far along the root and its branches
 export function branchSite(u: Vec3) {
-	const i = Math.min(BRANCHES - 1, Math.floor(Math.min(0.999, Math.max(0, u[1])) * BRANCHES));
-	const side = u[0] < 0.5 ? -1 : 1;
-	const s = 0.12 + 0.86 * (u[0] < 0.5 ? u[0] * 2 : (u[0] - 0.5) * 2);
-	const twig = Math.round(Math.min(1, Math.max(0, u[2])) * TWIGS * 2) - TWIGS;
-	return { i, side, s, twig };
+	const i = Math.min(ROOTS - 1, Math.floor(Math.min(0.999, Math.max(0, u[1])) * ROOTS));
+	const st = SUBTREES.get(i + ":" + (u[0] < 0.5 ? -1 : 1))!;
+	const at = Math.min(0.999, Math.max(0, u[2])) * st.total;
+	let j = 0;
+	while (j < st.end.length - 1 && st.end[j] < at) j++;
+	const n = st.n[j], start = st.end[j] - TREE[n].len;
+	return { n, s: (at - start) / TREE[n].len };
 }
 const branches: Region = {
 	name: "branches",
 	sample(u, r) {
-		const b = branchSite(u), p = branchPoint(b.i, b.s, b.side, b.twig), j = 0.018;
+		const b = branchSite(u), p = nervePoint(b.n, b.s), j = 0.012;
 		return [p[0] + gauss(r) * j, p[1] + gauss(r) * j, p[2] + gauss(r) * j];
 	},
 };
@@ -334,18 +375,21 @@ export function outlinePoints(count: number, seed = 7): Float32Array {
 	return out;
 }
 
-// the body glow: the same nerve tree, its tips frayed like roots, around a bright spinal cord that rises into the brain
+// the body glow: the same root tree, thin and frayed toward the tips, around a dense spinal cord that rises into the brain
+const TREE_LEN = TREE.reduce((n, nv) => n + nv.len, 0);
 export function bodyPoints(count: number, seed = 11): Float32Array {
 	const r = rng(seed);
 	const out = new Float32Array(count * 3);
 	for (let i = 0; i < count; i++) {
 		let p: Vec3;
 		const k = r();
-		if (k < 0.7) {
-			const s = Math.pow(r(), 0.75), q = branchPoint(Math.floor(r() * BRANCHES), s, r() < 0.5 ? -1 : 1, Math.floor(r() * (TWIGS * 2 + 1)) - TWIGS);
-			const fray = 0.006 + 0.05 * Math.max(0, s - 0.7);
+		if (k < 0.66) {
+			// a spot picked by length, so long roots get as many dots as short twigs per stretch
+			let at = r() * TREE_LEN, n = 0;
+			while (n < TREE.length - 1 && at > TREE[n].len) { at -= TREE[n].len; n++; }
+			const s = at / TREE[n].len, q = nervePoint(n, s), fray = 0.004 + 0.02 * s * (TREE[n].depth + 1) / 4;
 			p = [q[0] + gauss(r) * fray, q[1] + gauss(r) * fray, q[2] + gauss(r) * fray];
-		} else if (k < 0.86) p = vertebraPoint(Math.floor(r() * VERTEBRAE), r); // the bones, so the spine reads as a spine
+		} else if (k < 0.78) p = vertebraPoint(Math.floor(r() * VERTEBRAE), r); // the bones, so the spine reads as a spine
 		else p = cordPoint(r(), r); // from inside the brain all the way down, so the cord joins the brain
 		out.set(p, i * 3);
 	}

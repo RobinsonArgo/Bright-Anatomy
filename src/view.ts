@@ -7,7 +7,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import type BrainiacPlugin from "./main";
 import { FORMS, LAYOUTS, Ctx, Label } from "./layouts";
 import { Entry, collectNotes, collectChats, tfidfVectors, ollamaVectors, layout, parseAreas } from "./data";
-import { regionByName, outlinePoints, bodyPoints, rng, Vec3, Region, cortexPool, Snapper, partitionPool, BRANCHES, branchPoint, branchSite, branchT, VERTEBRAE, BACKBONE, vertebraCenter, vertebraPoint, vertT, spinePoint, BRIDGE, bridgeCenter, bridgePoint } from "./shape";
+import { regionByName, outlinePoints, bodyPoints, rng, Vec3, Region, cortexPool, Snapper, partitionPool, ROOTS, TREE, nervePoint, nerveBack, branchSite, rootT, cordPoint, VERTEBRAE, BACKBONE, vertebraCenter, vertebraPoint, vertT, spinePoint, BRIDGE, bridgeCenter, bridgePoint } from "./shape";
 
 export const VIEW_TYPE = "bright-anatomy-view";
 
@@ -122,7 +122,7 @@ export class BrainView extends ItemView {
 	private nerves?: THREE.LineSegments;
 	private actTimer = 0;
 	private deg = new Map<string, number>();
-	private site: ({ kind: "spine"; v: number } | { kind: "bridge"; s: number } | { kind: "branch"; i: number; side: number; s: number; twig: number } | { kind: "brain" | "other" })[] = [];
+	private site: ({ kind: "spine"; v: number } | { kind: "bridge"; s: number } | { kind: "branch"; n: number; s: number } | { kind: "brain" | "other" })[] = [];
 	private menuPanel!: HTMLElement;
 	private nerveOf = new Map<number, [number, number][]>();
 	private nerveHi?: THREE.LineSegments;
@@ -642,8 +642,8 @@ export class BrainView extends ItemView {
 		let nerveAt = 0;
 		bodyGroups.forEach((f, j) => {
 			const left = bodyGroups.length - j - 1;
-			const n = j === bodyGroups.length - 1 ? BRANCHES - nerveAt : Math.max(1, Math.min(BRANCHES - nerveAt - left, Math.round(BRANCHES * dots.get(f)! / bodyDots)));
-			assign.set(f, { region: regionByName("branches"), slice: 0, of: 1, lo: nerveAt / BRANCHES, hi: (nerveAt + n) / BRANCHES - 0.001 });
+			const n = j === bodyGroups.length - 1 ? ROOTS - nerveAt : Math.max(1, Math.min(ROOTS - nerveAt - left, Math.round(ROOTS * dots.get(f)! / bodyDots)));
+			assign.set(f, { region: regionByName("branches"), slice: 0, of: 1, lo: nerveAt / ROOTS, hi: (nerveAt + n) / ROOTS - 0.001 });
 			nerveAt += n;
 		});
 
@@ -729,8 +729,9 @@ export class BrainView extends ItemView {
 			else if (a.region?.name === "branches") this.site[ei] = { kind: "branch", ...branchSite(u) };
 			else this.site[ei] = { kind: a.snap ? "brain" : "other" };
 			const site = this.site[ei];
-			// the body is thin, so its dots are drawn bigger to fill it out; with spine areas the vertebrae are bigger still
-			const grow = site.kind === "branch" ? 1.6 : site.kind === "spine" && spineGroups.length ? 1.8 : 1;
+			// the body is thin, so its dots are drawn bigger to fill it out, shrinking toward the thin tips of the roots;
+			// with spine areas the vertebrae are bigger still
+			const grow = site.kind === "branch" ? 1.6 * [1, 0.85, 0.7, 0.6][TREE[site.n].depth] : site.kind === "spine" && spineGroups.length ? 1.8 : 1;
 			const r = rng(hashCode(e.id));
 			const b = Math.min(1, Math.max(0, (e.time - this.tMin) / span));
 			const sats = e.parts.length;
@@ -740,11 +741,16 @@ export class BrainView extends ItemView {
 				const uk: Vec3 = [clamp01(u[0] + (r() - 0.5) * j), clamp01(u[1] + (r() - 0.5) * j), clamp01(u[2] + (r() - 0.5) * j)];
 				let pa: Vec3;
 				if (onSpine !== undefined) {
-					// this note is a vertebra: its own dot at the bone's centre, its paragraphs fill the bone
-					pa = k === 0 ? vertebraCenter(onSpine) : vertebraPoint(onSpine, r);
+					// this note is a vertebra: its own dot at the bone's centre, its paragraphs fill the bone; with spine areas
+					// half of them fill the cord around it, so the cord reads as one thick bright line
+					pa = k === 0 ? vertebraCenter(onSpine) : spineGroups.length && k % 2 ? cordPoint(vertT(onSpine) + gauss(r) * 0.018, r) : vertebraPoint(onSpine, r);
 				} else if (onBridge !== undefined) {
 					// this note is a slice of the bridge: its paragraphs reach across to both hemispheres
 					pa = k === 0 ? bridgeCenter(onBridge) : bridgePoint(onBridge, r);
+				} else if (site.kind === "branch") {
+					// a stretch of its nerve: the paragraphs line up along the nerve on both sides of the note
+					const q = nervePoint(site.n, k === 0 ? site.s : site.s + gauss(r) * 0.07 / TREE[site.n].len);
+					pa = k === 0 ? q : [q[0] + gauss(r) * 0.01, q[1] + gauss(r) * 0.01, q[2] + gauss(r) * 0.01];
 				} else if (a.snap) {
 					if (k === 0) anchor = a.snap.at(u);
 					const t = k === 0 ? anchor : [anchor[0] + gauss(r) * 0.035, anchor[1] + gauss(r) * 0.035, anchor[2] + gauss(r) * 0.035] as Vec3;
@@ -827,7 +833,7 @@ export class BrainView extends ItemView {
 		this.dust.visible = s.outline;
 		this.world.add(this.dust);
 
-		// the body: a glowing torso around the spine (anatomy form)
+		// the body: a glowing tree of nerve roots around the spine (anatomy form)
 		const bgeo = new THREE.BufferGeometry();
 		bgeo.setAttribute("position", new THREE.BufferAttribute(bodyPoints(14000), 3));
 		this.bodyMat = new THREE.ShaderMaterial({
@@ -915,12 +921,9 @@ export class BrainView extends ItemView {
 			const out = (i: number, p: number[], rr: () => number): { pts: number[][]; t: number } => {
 				const st = this.site[i];
 				if (st.kind === "branch") {
-					// back along its own nerve, through the forks, to the cord
-					const pts: number[][] = [p];
-					for (let k = 1; k <= 4; k++) pts.push(branchPoint(st.i, st.s * (1 - k / 4.4), st.side, st.twig));
-					const t = branchT(st.i), c = spinePoint(t);
-					pts.push([st.side * 0.03, c[1], c[2]]);
-					return { pts, t };
+					// back along its own nerve, through each fork, to where its root leaves the cord
+					const back = nerveBack(st.n, st.s), t = rootT(TREE[st.n].root);
+					return { pts: [p, ...back.filter((_, k) => k % 2 === 0 || k === back.length - 1)], t };
 				}
 				if (st.kind === "spine") { const c = spinePoint(vertT(st.v)); return { pts: [p, [0, c[1], c[2]]], t: vertT(st.v) }; }
 				if (st.kind === "brain" || st.kind === "bridge") {
@@ -1267,7 +1270,7 @@ export class BrainView extends ItemView {
 			const fm = this.plugin.settings.framing;
 			if (fm === "brain") { mn = [-1, -0.7, -1]; mx = [1, 0.9, 1]; }
 			else if (fm === "upper") { mn = [-1.1, -2.1, -1]; mx = [1.1, 0.9, 1]; }
-			else { mn = [-1.1, -3.7, -1]; mx = [1.1, 0.9, 1]; }
+			else { mn = [-1.2, -5.3, -1]; mx = [1.2, 0.9, 1]; }
 		}
 		this.targetCenter.set((mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2 + (flat ? (mx[1] - mn[1]) * 0.04 : 0), flat ? 0 : (mn[2] + mx[2]) / 2);
 		const halfH = (mx[1] - mn[1]) / 2, halfW = (mx[0] - mn[0]) / 2;
