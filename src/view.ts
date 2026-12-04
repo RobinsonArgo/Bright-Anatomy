@@ -201,6 +201,7 @@ export class BrainView extends ItemView {
 	private flat = false;
 	private aimFront = false;
 	private dustAmt = 1;
+	private minimap?: HTMLCanvasElement;
 	private grow = 0; // 0 when the body is rebuilt, then rises to 1: it grows out from the spine
 	private trail?: THREE.Line;
 	private statEl!: HTMLElement;
@@ -228,7 +229,7 @@ export class BrainView extends ItemView {
 
 		const top = root.createDiv("mb-top");
 		this.searchEl = top.createEl("input", { type: "search", placeholder: "Search your brain…", cls: "mb-search" });
-		this.searchEl.addEventListener("input", () => { this.focusGroup = null; this.focusMonth = null; this.drawTrail(); this.renderHub(); this.applyFocus(); });
+		this.searchEl.addEventListener("input", () => { this.focusGroup = null; this.focusMonth = null; this.renderLegend(); this.drawTrail(); this.renderHub(); this.applyFocus(); });
 		this.statusEl = top.createDiv("mb-status");
 		this.statEl = top.createDiv("mb-stat");
 		const btnRow = top.createDiv("mb-top-btns");
@@ -257,9 +258,12 @@ export class BrainView extends ItemView {
 		this.slider.min = "0"; this.slider.max = "1000"; this.slider.value = "1000";
 		this.slider.oninput = () => { this.playing = false; this.playBtn.setText("▶"); this.setTime(+this.slider.value / 1000); };
 		this.dateEl = tl.createDiv("mb-date");
-		this.legend = root.createDiv("mb-areas");
-		this.activity = this.legend.parentElement!.createDiv("mb-activity");
-		this.scan = this.legend.parentElement!.createDiv("mb-scan");
+		// the left column: areas on top (scrolls if long), then the minimap, then recent changes, never overlapping
+		const col = root.createDiv("mb-leftcol");
+		this.legend = col.createDiv("mb-areas");
+		this.minimap = col.createEl("canvas", { cls: "mb-minimap" });
+		this.activity = col.createDiv("mb-activity");
+		this.scan = root.createDiv("mb-scan");
 
 		this.initThree();
 		this.applyTheme();
@@ -1110,23 +1114,25 @@ export class BrainView extends ItemView {
 			it.createSpan({ text: ` ${g.count}`, cls: "mb-count" });
 			it.onclick = () => this.focusFolder(this.focusGroup === g.name ? null : g.name);
 		}
-		this.legend.createDiv({ text: "Hover a speck to see the note · Click to open it · Drag to turn · Scroll to zoom", cls: "mb-legend-hint" });
-		this.drawMinimap(this.legend.createEl("canvas", { cls: "mb-minimap" }));
-		const all = this.legend.createEl("button", { text: "Show everything", cls: "mb-show-all" });
-		all.onclick = () => { this.searchEl.value = ""; this.focusFolder(null); };
+		this.legend.setAttr("title", "Hover a speck to see the note · Click to open it · Drag to turn · Scroll to zoom");
+		if (this.focusGroup || this.searchEl.value) {
+			const all = this.legend.createEl("button", { text: "Show everything", cls: "mb-show-all" });
+			all.onclick = () => { this.searchEl.value = ""; this.focusFolder(null); };
+		}
+		if (this.minimap) this.drawMinimap(this.minimap);
 	}
 
 	// a small map of the whole body, front on, in area colours (like mindcorpus's corner brain); the focused area stays bright
 	private drawMinimap(cv: HTMLCanvasElement) {
 		const pos = this.anatomyPos, col = this.points?.geometry.getAttribute("color");
 		if (!pos || !col) return;
-		const W = 180, H = 240, dpr = window.devicePixelRatio || 1;
+		const W = 120, H = 150, dpr = window.devicePixelRatio || 1;
 		cv.width = W * dpr; cv.height = H * dpr;
 		const g = cv.getContext("2d");
 		if (!g) return;
 		g.scale(dpr, dpr);
 		g.globalCompositeOperation = "lighter";
-		const sc = 38, cx = W / 2, top = 40, step = Math.max(1, Math.floor(pos.length / 3 / 6000));
+		const sc = 25, cx = W / 2, top = 24, step = Math.max(1, Math.floor(pos.length / 3 / 6000));
 		const focus = this.focusGroup ? this.groups.findIndex(x => x.name === this.focusGroup) : -1;
 		for (let i = 0; i < pos.length / 3; i += step) {
 			const dim = focus >= 0 && this.gIdx[this.ownerOf[i]] !== focus ? 0.12 : 0.7;

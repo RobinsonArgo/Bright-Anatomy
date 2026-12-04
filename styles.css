@@ -71,7 +71,9 @@
 .mb-root .mb-canvas canvas.is-pointer { cursor: pointer; }
 
 /* Bright Anatomy: "Areas of your life" panel on the left */
-.mb-areas { position: absolute; top: 158px; left: 12px; z-index: 5; width: 210px; padding: 10px 12px; border-radius: 10px;
+.mb-leftcol { position: absolute; top: 158px; bottom: 64px; left: 12px; z-index: 5; width: 210px; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.mb-leftcol > * { pointer-events: auto; }
+.mb-areas { flex: 0 1 auto; min-height: 0; overflow-y: auto; box-sizing: border-box; padding: 10px 12px; border-radius: 10px;
   background: rgba(10, 14, 24, 0.72); border: 1px solid rgba(255, 255, 255, 0.08); backdrop-filter: blur(6px); font-size: 12px; }
 .mb-areas .mb-legend-title { letter-spacing: 0.12em; font-size: 10px; opacity: 0.7; margin-bottom: 6px; }
 .mb-areas .mb-legend-items { display: flex; flex-direction: column; gap: 2px; }
@@ -83,7 +85,7 @@
 .mb-labels.is-hidden { display: none; }
 
 /* recent changes: a live log of the newest edits */
-.mb-activity { position: absolute; left: 12px; bottom: 64px; z-index: 5; width: 210px; padding: 10px 12px; border-radius: 10px;
+.mb-activity { flex: none; margin-top: auto; box-sizing: border-box; padding: 10px 12px; border-radius: 10px;
 	background: rgba(12, 14, 20, 0.78); border: 1px solid rgba(255, 255, 255, 0.1); font-size: 12px; backdrop-filter: blur(6px); }
 .mb-activity.is-hidden { display: none; }
 .mb-activity .mb-legend-title { letter-spacing: 0.12em; font-size: 10px; opacity: 0.7; margin-bottom: 6px; }
@@ -124,4 +126,4 @@
 
 /* top-bar buttons side by side */
 .mb-root .mb-top-btns { display: flex; gap: 6px; }
-.mb-areas .mb-minimap { display: block; width: 180px; height: 240px; margin: 10px auto 4px; }
+.mb-leftcol .mb-minimap { flex: none; align-self: center; width: 120px; height: 150px; opacity: 0.9; pointer-events: none; }
