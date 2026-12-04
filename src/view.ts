@@ -268,6 +268,7 @@ export class BrainView extends ItemView {
 		this.host = root.createDiv("mb-canvas");
 		this.labelLayer = root.createDiv("mb-labels");
 		this.leaders = this.labelLayer.createEl("canvas", { cls: "mb-leaders" });
+		this.syncLabels();
 		this.tip = root.createDiv("mb-tip");
 		this.bigMonth = root.createDiv("mb-bigmonth");
 
@@ -450,7 +451,7 @@ export class BrainView extends ItemView {
 		check("Body", () => s.showBody, v => { s.showBody = v; if (this.body) this.body.visible = v; });
 		check("Counts", () => s.showCounts, v => { s.showCounts = v; this.reframe(); });
 		check("Links", () => s.links, v => { s.links = v; this.syncNerves(); });
-		check("Flowing names", () => s.showLabels, v => { s.showLabels = v; this.labelLayer.toggleClass("is-hidden", !v); });
+		check("Flowing names", () => s.showLabels, v => { s.showLabels = v; this.syncLabels(); });
 		check("Living system", () => s.firing, v => { s.firing = v; });
 		range("Firing brightness", 0.05, 2.5, 0.05, () => s.neuronBright, v => { s.neuronBright = v; if (this.fire) (this.fire.material as THREE.ShaderMaterial).uniforms.uGain.value = v; });
 
@@ -1602,11 +1603,17 @@ export class BrainView extends ItemView {
 		this.mix = this.targetMix = v;
 	}
 
+	// names always float in the shapes and answers; only the body lets you turn them off
+	private syncLabels() {
+		this.labelLayer?.toggleClass("is-hidden", this.form === "anatomy" && !this.plugin.settings.showLabels);
+	}
+
 	private applyForm(form: string, instant = false) {
 		if (!this.points || form === this.form) return;
 		this.blendReady = false;
 		this.form = form;
 		this.syncNerves();
+		this.syncLabels();
 		this.formBtns.forEach((b, id) => b.toggleClass("is-on", id === form));
 		if (this.layoutSel && FORMS.some(f => f.id === form && !f.answer && f.id !== "anatomy")) this.layoutSel.value = form;
 		if (this.livingNote) {
