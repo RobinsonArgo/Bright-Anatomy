@@ -7,7 +7,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import type BrainiacPlugin from "./main";
 import { FORMS, LAYOUTS, Ctx, Label } from "./layouts";
 import { Entry, collectNotes, collectChats, tfidfVectors, ollamaVectors, layout, parseAreas } from "./data";
-import { regionByName, outlinePoints, bodyPoints, rng, Vec3, Region, cortexPool, Snapper, partitionPool, ROOTS, TREE, nervePoint, nerveBack, branchSite, rootT, cordPoint, VERTEBRAE, BACKBONE, vertebraCenter, vertebraPoint, vertT, spinePoint, BRIDGE, bridgeCenter, bridgePoint } from "./shape";
+import { regionByName, outlinePoints, bodyPoints, rng, Vec3, Region, cortexPool, Snapper, partitionPool, TREE, nervePoint, nerveBack, rootT, ribPoint, bodySite, BODY_LEVELS, cordPoint, VERTEBRAE, BACKBONE, vertebraCenter, vertebraPoint, vertT, spinePoint, BRIDGE, bridgeCenter, bridgePoint } from "./shape";
 
 export const VIEW_TYPE = "bright-anatomy-view";
 
@@ -33,8 +33,11 @@ const PALETTES: Record<string, string[]> = {
 const EXTRA_REGIONS = ["cerebellum", "brainstem"];
 
 const VERT = `
-uniform float uMix, uTime, uSize, uPix, uFocus;
+uniform float uMix, uTime, uSize, uPix, uFocus, uGrow;
 attribute vec3 posA, posB, color;
+// growth from the spine outward: how far a point is from the brainstem and spinal cord, so the body builds
+// itself from the spine out and the brain fills in last, as uGrow runs from 0 to 1 when the view opens
+float growAt(vec3 q) { return length(vec3(q.x, max(q.y + 0.15, 0.0) * 1.2, q.z + 0.25)) / 1.7; }
 attribute float birth, size, sel;
 varying vec3 vC; varying float vA;
 void main() {
@@ -42,6 +45,7 @@ void main() {
 	float age = uTime - birth;
 	vA = age < 0.0 ? 0.0 : smoothstep(0.0, 0.015, age);
 	vA *= mix(1.0, 0.08 + 0.92 * sel, uFocus);
+	vA *= mix(smoothstep(uGrow + 0.06, uGrow - 0.02, growAt(posA)), 1.0, uMix);
 	vC = color * (1.0 + 2.0 * exp(-age * 80.0));
 	vec4 mv = modelViewMatrix * vec4(p, 1.0);
 	gl_Position = projectionMatrix * mv;
@@ -77,12 +81,15 @@ void main() {
 }`;
 
 const DUST_VERT = `
-uniform float uMix, uPix, uSize;
+uniform float uMix, uPix, uSize, uGrow;
+// growth from the spine outward: how far a point is from the brainstem and spinal cord, so the body builds
+// itself from the spine out and the brain fills in last, as uGrow runs from 0 to 1 when the view opens
+float growAt(vec3 q) { return length(vec3(q.x, max(q.y + 0.15, 0.0) * 1.2, q.z + 0.25)) / 1.7; }
 void main() {
 	vec4 mv = modelViewMatrix * vec4(position, 1.0);
 	gl_Position = projectionMatrix * mv;
 	// never smaller than about a pixel and a half, so the shape still reads with small dots and links off
-	gl_PointSize = (1.0 - uMix) * max(1.6 * uPix, 6.0 * uSize * uPix / -mv.z);
+	gl_PointSize = (1.0 - uMix) * max(1.6 * uPix, 6.0 * uSize * uPix / -mv.z) * step(growAt(position), uGrow + 0.04);
 }`;
 const DUST_FRAG = `
 uniform float uMix, uAlpha; uniform vec3 uColor;
@@ -123,7 +130,7 @@ export class BrainView extends ItemView {
 	private nerves?: THREE.LineSegments;
 	private actTimer = 0;
 	private deg = new Map<string, number>();
-	private site: ({ kind: "spine"; v: number } | { kind: "bridge"; s: number } | { kind: "branch"; n: number; s: number } | { kind: "brain" | "other" })[] = [];
+	private site: ({ kind: "spine"; v: number } | { kind: "bridge"; s: number } | { kind: "branch"; n: number; s: number } | { kind: "rib"; i: number; side: number; s: number } | { kind: "brain" | "other" })[] = [];
 	private menuPanel!: HTMLElement;
 	private nerveOf = new Map<number, [number, number][]>();
 	private nerveHi?: THREE.LineSegments;
@@ -193,6 +200,7 @@ export class BrainView extends ItemView {
 	private flat = false;
 	private aimFront = false;
 	private dustAmt = 1;
+	private grow = 0; // 0 when the body is rebuilt, then rises to 1: it grows out from the spine
 	private trail?: THREE.Line;
 	private statEl!: HTMLElement;
 	private hubPanel!: HTMLElement;
@@ -502,6 +510,10 @@ export class BrainView extends ItemView {
 		this.dustAmt += ((this.form === "anatomy" ? 1 : 0) - this.dustAmt) * 0.08;
 		if (this.dustMat) this.dustMat.uniforms.uMix.value = 1 - this.dustAmt;
 		if (this.bodyMat) this.bodyMat.uniforms.uMix.value = 1 - this.dustAmt;
+		if (this.grow < 1.2) {
+			this.grow = Math.min(1.2, this.grow + 0.009);
+			for (const m of [this.pointMat, this.dustMat, this.bodyMat]) if (m) m.uniforms.uGrow.value = this.grow;
+		}
 		this.mix += (this.targetMix - this.mix) * 0.07;
 		if (Math.abs(this.targetMix - this.mix) < 0.001) this.mix = this.targetMix;
 		if (this.playing) {
@@ -581,6 +593,7 @@ export class BrainView extends ItemView {
 		}
 
 		this.entries = entries;
+		this.grow = 0; // a freshly loaded vault grows from the spine out
 		this.makeGeometry();
 		const nNotes = entries.filter(e => e.kind === "note").length;
 		const nChats = entries.length - nNotes;
@@ -637,14 +650,14 @@ export class BrainView extends ItemView {
 		const placed = (f: string) => bodyGroups.includes(f) || spineGroups.includes(f) || fillGroups.includes(f);
 		const cortexGroups = folders.filter((f, i) => !placed(f) && i < 10 && dots.get(f)! >= totalDots * 0.004);
 		const rest = folders.filter(f => !cortexGroups.includes(f) && !placed(f));
-		// each body area gets whole nerves (at least one), in proportion to its notes
+		// each body area gets whole levels (at least one) from the top down, ribs first, then the roots below, in proportion to its notes
 		bodyGroups.sort((a, b) => AR.body.indexOf(a) - AR.body.indexOf(b));
 		const bodyDots = bodyGroups.reduce((n, f) => n + dots.get(f)!, 0);
 		let nerveAt = 0;
 		bodyGroups.forEach((f, j) => {
 			const left = bodyGroups.length - j - 1;
-			const n = j === bodyGroups.length - 1 ? ROOTS - nerveAt : Math.max(1, Math.min(ROOTS - nerveAt - left, Math.round(ROOTS * dots.get(f)! / bodyDots)));
-			assign.set(f, { region: regionByName("branches"), slice: 0, of: 1, lo: nerveAt / ROOTS, hi: (nerveAt + n) / ROOTS - 0.001 });
+			const n = j === bodyGroups.length - 1 ? BODY_LEVELS - nerveAt : Math.max(1, Math.min(BODY_LEVELS - nerveAt - left, Math.round(BODY_LEVELS * dots.get(f)! / bodyDots)));
+			assign.set(f, { region: regionByName("branches"), slice: 0, of: 1, lo: nerveAt / BODY_LEVELS, hi: (nerveAt + n) / BODY_LEVELS - 0.001 });
 			nerveAt += n;
 		});
 
@@ -727,12 +740,12 @@ export class BrainView extends ItemView {
 			const onBridge = bridgeAt.get(e.id);
 			if (onSpine !== undefined) this.site[ei] = { kind: "spine", v: onSpine };
 			else if (onBridge !== undefined) this.site[ei] = { kind: "bridge", s: onBridge };
-			else if (a.region?.name === "branches") this.site[ei] = { kind: "branch", ...branchSite(u) };
+			else if (a.region?.name === "branches") this.site[ei] = bodySite(u);
 			else this.site[ei] = { kind: a.snap ? "brain" : "other" };
 			const site = this.site[ei];
 			// the body is thin, so its dots are drawn bigger to fill it out, shrinking toward the thin tips of the roots;
 			// with spine areas the vertebrae are bigger still
-			const grow = site.kind === "branch" ? 1.6 * [1, 0.85, 0.7, 0.6][TREE[site.n].depth] : site.kind === "spine" && spineGroups.length ? 1.8 : 1;
+			const grow = site.kind === "branch" ? 1.6 * [1, 0.85, 0.7, 0.6][TREE[site.n].depth] : site.kind === "rib" ? 1.4 : site.kind === "spine" && spineGroups.length ? 1.8 : 1;
 			const r = rng(hashCode(e.id));
 			const b = Math.min(1, Math.max(0, (e.time - this.tMin) / span));
 			const sats = e.parts.length;
@@ -748,6 +761,10 @@ export class BrainView extends ItemView {
 				} else if (onBridge !== undefined) {
 					// this note is a slice of the bridge: its paragraphs reach across to both hemispheres
 					pa = k === 0 ? bridgeCenter(onBridge) : bridgePoint(onBridge, r);
+				} else if (site.kind === "rib") {
+					// a stretch of its rib: the paragraphs line up along the bone on both sides of the note
+					const q = ribPoint(site.i, k === 0 ? site.s : Math.min(1, Math.max(0, site.s + gauss(r) * 0.05)), site.side);
+					pa = k === 0 ? q : [q[0] + gauss(r) * 0.008, q[1] + gauss(r) * 0.008, q[2] + gauss(r) * 0.008];
 				} else if (site.kind === "branch") {
 					// a stretch of its nerve: the paragraphs line up along the nerve on both sides of the note
 					const q = nervePoint(site.n, k === 0 ? site.s : site.s + gauss(r) * 0.07 / TREE[site.n].len);
@@ -816,7 +833,7 @@ export class BrainView extends ItemView {
 		geo.setAttribute("color", new THREE.Float32BufferAttribute(new Float32Array(n * 3), 3));
 		this.pointMat = new THREE.ShaderMaterial({
 			vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-			uniforms: { uMix: { value: this.mix }, uTime: { value: this.time + 0.001 }, uSize: { value: s.pointSize * 22 }, uPix: { value: 1 }, uFocus: { value: 0 } },
+			uniforms: { uMix: { value: this.mix }, uTime: { value: this.time + 0.001 }, uSize: { value: s.pointSize * 22 }, uPix: { value: 1 }, uFocus: { value: 0 }, uGrow: { value: this.grow } },
 		});
 		this.points = new THREE.Points(geo, this.pointMat);
 		this.points.frustumCulled = false;
@@ -827,7 +844,7 @@ export class BrainView extends ItemView {
 		dgeo.setAttribute("position", new THREE.BufferAttribute(outlinePoints(20000), 3));
 		this.dustMat = new THREE.ShaderMaterial({
 			vertexShader: DUST_VERT, fragmentShader: DUST_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize }, uAlpha: { value: 0.6 }, uColor: { value: new THREE.Color(0xb4c4e6) } },
+			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize }, uAlpha: { value: 0.6 }, uGrow: { value: this.grow }, uColor: { value: new THREE.Color(0xb4c4e6) } },
 		});
 		this.dust = new THREE.Points(dgeo, this.dustMat);
 		this.dust.frustumCulled = false;
@@ -839,7 +856,7 @@ export class BrainView extends ItemView {
 		bgeo.setAttribute("position", new THREE.BufferAttribute(bodyPoints(40000), 3));
 		this.bodyMat = new THREE.ShaderMaterial({
 			vertexShader: DUST_VERT, fragmentShader: DUST_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize * 1.15 }, uAlpha: { value: 0.5 }, uColor: { value: new THREE.Color(s.bodyColor) } },
+			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize * 1.15 }, uAlpha: { value: 0.5 }, uGrow: { value: this.grow }, uColor: { value: new THREE.Color(s.bodyColor) } },
 		});
 		this.body = new THREE.Points(bgeo, this.bodyMat);
 		this.body.frustumCulled = false;
@@ -921,6 +938,14 @@ export class BrainView extends ItemView {
 			};
 			const out = (i: number, p: number[], rr: () => number): { pts: number[][]; t: number } => {
 				const st = this.site[i];
+				if (st.kind === "rib") {
+					// along its rib (like the nerves that run under each rib) back to its vertebra
+					const pts: number[][] = [p];
+					for (let k = 1; k <= 4; k++) { const q = ribPoint(st.i, st.s * (1 - k / 4.4), st.side); pts.push([q[0], q[1] - 0.012, q[2]]); }
+					const t = vertT(7 + st.i), c = spinePoint(t);
+					pts.push([st.side * 0.05, c[1], c[2] - 0.005]);
+					return { pts, t };
+				}
 				if (st.kind === "branch") {
 					// back along its own nerve, through each fork, to where its root leaves the cord
 					const back = nerveBack(st.n, st.s), t = rootT(TREE[st.n].root);
@@ -1271,7 +1296,7 @@ export class BrainView extends ItemView {
 			const fm = this.plugin.settings.framing;
 			if (fm === "brain") { mn = [-1, -0.7, -1]; mx = [1, 0.9, 1]; }
 			else if (fm === "upper") { mn = [-1.1, -2.1, -1]; mx = [1.1, 0.9, 1]; }
-			else { mn = [-1.2, -5.3, -1]; mx = [1.2, 0.9, 1]; }
+			else { mn = [-1.3, -4.8, -1]; mx = [1.3, 0.9, 1]; }
 		}
 		this.targetCenter.set((mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2 + (flat ? (mx[1] - mn[1]) * 0.04 : 0), flat ? 0 : (mn[2] + mx[2]) / 2);
 		const halfH = (mx[1] - mn[1]) / 2, halfW = (mx[0] - mn[0]) / 2;

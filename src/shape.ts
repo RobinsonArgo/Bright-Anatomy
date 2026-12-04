@@ -275,9 +275,9 @@ export function bridgePoint(s: number, r: () => number): Vec3 {
 // the body: a nervous system grown like a tree's roots. Roots leave the spinal cord on both sides at every level, run out,
 // droop under their own weight and split again and again into long thin tips; lower roots are longer, so the body
 // widens toward the bottom. Grown once from a fixed seed, so it looks the same every open
-export const ROOTS = 16; // per side
+export const ROOTS = 5; // per side, from the lumbar spine down; the ribs above carry the chest
 export interface Nerve { pts: Vec3[]; parent: number; at: number; root: number; side: number; depth: number; len: number }
-export function rootT(i: number) { return 0.21 + (i + 0.5) / ROOTS * 0.74; }
+export function rootT(i: number) { return 0.8 + (i + 0.5) / ROOTS * 0.17; }
 const norm = (v: Vec3): Vec3 => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
 function growTree(): Nerve[] {
 	const r = rng(29), out: Nerve[] = [];
@@ -297,8 +297,8 @@ function growTree(): Nerve[] {
 			grow(pts[k], norm([kd[0] + side * (0.3 + 0.5 * r()), kd[1] - 0.2 - 0.3 * r(), kd[2] + gauss(r) * 0.6]), len * (0.4 + 0.3 * r()), depth + 1, me, k, root, side);
 	};
 	for (let i = 0; i < ROOTS; i++) for (const side of [-1, 1]) {
-		const t = rootT(i) + (r() - 0.5) * 0.025, c = spinePoint(t), a = 0.12 + 0.7 * t;
-		grow([side * 0.02, c[1], c[2]], norm([side * Math.cos(a), -Math.sin(a), gauss(r) * 0.3]), (0.55 + 0.6 * t) * (0.85 + 0.3 * r()), 0, -1, 0, i, side);
+		const t = rootT(i) + (r() - 0.5) * 0.015, c = spinePoint(t), a = 0.7 + 0.45 * (i / ROOTS);
+		grow([side * 0.02, c[1], c[2]], norm([side * Math.cos(a), -Math.sin(a), gauss(r) * 0.3]), (0.6 + 0.25 * r()), 0, -1, 0, i, side);
 	}
 	// below the cord, a horse's tail of nerves (the cauda equina) hangs almost straight down, carrying the line to the bottom
 	for (const side of [-1, 1]) for (let j = 0; j < 3; j++)
@@ -344,10 +344,46 @@ export function branchSite(u: Vec3) {
 const branches: Region = {
 	name: "branches",
 	sample(u, r) {
-		const b = branchSite(u), p = nervePoint(b.n, b.s), j = 0.012;
+		const b = bodySite(u), p = b.kind === "rib" ? ribPoint(b.i, b.s, b.side) : nervePoint(b.n, b.s), j = 0.012;
 		return [p[0] + gauss(r) * j, p[1] + gauss(r) * j, p[2] + gauss(r) * j];
 	},
 };
+
+// the ribcage: 12 ribs hanging off the chest vertebrae, curving round to the breastbone
+export const RIBS = 12;
+export function ribPoint(i: number, s: number, side: number): Vec3 {
+	// i: rib 0 (top) to 11; s: 0 at the spine, 1 at the front
+	const t = vertT(7 + i);
+	const c = spinePoint(t);
+	const f = (i + 1) / (RIBS + 1);
+	const W = 0.4 + 0.62 * Math.sin(Math.PI * Math.min(1, f * 1.1));
+	const D = 0.3 + 0.24 * Math.sin(Math.PI * f);
+	const reach = i < 7 ? 1 : 1 - (i - 6) * 0.13; // the lower ribs stop short of the breastbone
+	const ph = s * Math.PI * reach;
+	return [side * W * Math.sin(ph), c[1] - 0.3 * Math.sin(ph / 2) * (0.5 + f), c[2] + D - D * Math.cos(ph)];
+}
+// the shoulder girdle: collarbones from the top of the breastbone out to the shoulders, a shoulder blade behind,
+// and the top of the upper arm hanging from the shoulder; s runs along each bone
+export function shoulderPoint(part: number, s: number, side: number): Vec3 {
+	const top = ribPoint(0, 1, 1), sh: Vec3 = [side * 1.0, top[1] + 0.2, top[2] - 0.32];
+	if (part === 0) return [side * s * 1.0, top[1] + 0.1 + 0.1 * s, top[2] - 0.32 * s]; // collarbone
+	if (part === 1) {
+		// shoulder blade: a curved plate on the back of the ribs, narrowing to a point at the bottom
+		const v = s, w = 0.32 * (1 - v) * Math.sin(Math.PI * Math.min(1, 0.2 + v));
+		return [side * (0.62 - 0.12 * v + (((s * 7919) % 1) - 0.5) * w), sh[1] - 0.05 - 0.7 * v, sh[2] - 0.12 - 0.08 * Math.sin(Math.PI * v)];
+	}
+	// upper arm: out from the shoulder and curving down beside the ribs
+	return [sh[0] + side * (0.1 * Math.sin(Math.PI * 0.5 * s) + 0.05), sh[1] - 0.12 - 0.75 * s, sh[2] + 0.06 * s];
+}
+// every body area gets levels from the top down: first the 12 ribs, then the roots below them
+export const BODY_LEVELS = RIBS + ROOTS;
+export type BodySite = { kind: "rib"; i: number; side: number; s: number } | { kind: "branch"; n: number; s: number };
+export function bodySite(u: Vec3): BodySite {
+	const lv = Math.min(BODY_LEVELS - 1, Math.floor(Math.min(0.999, Math.max(0, u[1])) * BODY_LEVELS));
+	const side = u[0] < 0.5 ? -1 : 1;
+	if (lv < RIBS) return { kind: "rib", i: lv, side, s: 0.08 + 0.9 * (u[0] < 0.5 ? u[0] * 2 : (u[0] - 0.5) * 2) };
+	return { kind: "branch", ...branchSite([u[0], (lv - RIBS + 0.5) / ROOTS, u[2]]) };
+}
 
 // the spinal cord as a thick column of notes: a point near height t, packed toward the middle
 export function cordPoint(t: number, r: () => number): Vec3 {
@@ -364,7 +400,7 @@ export function regionByName(n: string) {
 // faint outline dust so the brain's shape reads even with few notes
 export function outlinePoints(count: number, seed = 7): Float32Array {
 	const r = rng(seed);
-	const cortex = cortexPool(Math.floor(count * 0.55), seed + 1).pts;
+	const cortex = cortexPool(Math.floor(count * 0.88), seed + 1).pts;
 	const out = new Float32Array(count * 3);
 	out.set(cortex, 0);
 	const rest = [brainstem]; // the body has its own glow, the root tree; the cerebellum's box-shaped dust read as a patch under the brain
@@ -375,22 +411,30 @@ export function outlinePoints(count: number, seed = 7): Float32Array {
 	return out;
 }
 
-// the body glow: the same root tree, thin and frayed toward the tips, around a dense spinal cord that rises into the brain
+// the body glow: a skeleton drawn in dotted light. Ribs, breastbone, collarbones, shoulder blades and arms, the vertebrae
+// round a dense spinal cord that rises into the brain, and the roots of the nerves below the ribs
 const TREE_LEN = TREE.reduce((n, nv) => n + nv.len, 0);
 export function bodyPoints(count: number, seed = 11): Float32Array {
 	const r = rng(seed);
 	const out = new Float32Array(count * 3);
+	const top = ribPoint(0, 1, 1), low = ribPoint(6, 1, 1);
+	const bead = (v: number, n: number) => (Math.round(v * n) + gauss(r) * 0.12) / n; // dots gather in beads, so bones read as dotted lines
+	const j = (p: Vec3, a: number): Vec3 => [p[0] + gauss(r) * a, p[1] + gauss(r) * a, p[2] + gauss(r) * a];
 	for (let i = 0; i < count; i++) {
 		let p: Vec3;
 		const k = r();
-		if (k < 0.66) {
-			// a spot picked by length, so long roots get as many dots as short twigs per stretch
+		if (k < 0.24) p = j(ribPoint(Math.floor(r() * RIBS), Math.min(1, Math.max(0, bead(r(), 34))), r() < 0.5 ? -1 : 1), 0.009);
+		else if (k < 0.28) { const s = bead(r(), 18); p = j([0, top[1] + (low[1] - top[1]) * s, top[2] + (low[2] - top[2]) * s], 0.012); } // breastbone
+		else if (k < 0.34) { const part = Math.floor(r() * 3); p = j(shoulderPoint(part, part === 1 ? r() : Math.min(1, Math.max(0, bead(r(), 26))), r() < 0.5 ? -1 : 1), part === 1 ? 0.02 : 0.009); }
+		else if (k < 0.5) p = vertebraPoint(Math.floor(r() * VERTEBRAE), r);
+		else if (k < 0.66) p = cordPoint(r(), r); // from inside the brain all the way down, so the cord joins the brain
+		else {
+			// a spot on the roots picked by length, thin and frayed toward the tips
 			let at = r() * TREE_LEN, n = 0;
 			while (n < TREE.length - 1 && at > TREE[n].len) { at -= TREE[n].len; n++; }
-			const s = at / TREE[n].len, q = nervePoint(n, s), fray = 0.004 + 0.02 * s * (TREE[n].depth + 1) / 4;
-			p = [q[0] + gauss(r) * fray, q[1] + gauss(r) * fray, q[2] + gauss(r) * fray];
-		} else if (k < 0.78) p = vertebraPoint(Math.floor(r() * VERTEBRAE), r); // the bones, so the spine reads as a spine
-		else p = cordPoint(r(), r); // from inside the brain all the way down, so the cord joins the brain
+			const s = at / TREE[n].len;
+			p = j(nervePoint(n, s), 0.004 + 0.02 * s * (TREE[n].depth + 1) / 4);
+		}
 		out.set(p, i * 3);
 	}
 	return out;
