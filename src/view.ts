@@ -630,8 +630,12 @@ export class BrainView extends ItemView {
 		// the backbone areas fill the spinal cord itself
 		const bodyGroups = s.groupBy === "area" ? folders.filter(f => AR.body.includes(f)) : [];
 		const cordGroups = s.groupBy === "area" ? folders.filter(f => AR.spine.includes(f)) : [];
-		const cortexGroups = folders.filter((f, i) => !bodyGroups.includes(f) && !cordGroups.includes(f) && i < 10 && dots.get(f)! >= totalDots * 0.004);
-		const rest = folders.filter(f => !cortexGroups.includes(f) && !bodyGroups.includes(f) && !cordGroups.includes(f));
+		// fill areas spread over every nerve in the body instead of taking nerves of their own
+		const fillGroups = s.groupBy === "area" ? folders.filter(f => AR.fill.includes(f)) : [];
+		fillGroups.forEach(f => assign.set(f, { region: regionByName("branches"), slice: 0, of: 1 }));
+		const placed = (f: string) => bodyGroups.includes(f) || cordGroups.includes(f) || fillGroups.includes(f);
+		const cortexGroups = folders.filter((f, i) => !placed(f) && i < 10 && dots.get(f)! >= totalDots * 0.004);
+		const rest = folders.filter(f => !cortexGroups.includes(f) && !placed(f));
 		// each body area gets whole nerves (at least one), in proportion to its notes
 		bodyGroups.sort((a, b) => AR.body.indexOf(a) - AR.body.indexOf(b));
 		const bodyDots = bodyGroups.reduce((n, f) => n + dots.get(f)!, 0);

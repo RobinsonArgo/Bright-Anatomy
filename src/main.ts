@@ -54,7 +54,7 @@ class AreasTab extends PluginSettingTab {
 				t.inputEl.rows = rows; t.inputEl.addClass("mb-settings-text");
 			});
 		};
-		area("Areas", "One per line: Name | #colour | brain, body or spine. The order here is the order in the brain and the side panel; spine areas fill the spinal cord and body areas sit on the nerves branching from it, top to bottom.", "areas", 12);
+		area("Areas", "One per line: Name | #colour | brain, body, spine or fill. The order here is the order in the brain and the side panel; spine areas fill the spinal cord, body areas sit on the nerves branching from it, top to bottom, and fill areas spread over every nerve.", "areas", 12);
 		area("Rules", "One per line: text in a note's path => Area. The first rule that matches wins; a rule with nothing before => catches everything else.", "areaRules", 16);
 		new Setting(el).setName("Reset to the default areas").addButton(b => b.setButtonText("Reset").onClick(async () => {
 			this.plugin.settings.areas = DEFAULT_SETTINGS.areas;

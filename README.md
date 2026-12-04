@@ -12,7 +12,7 @@ A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen
 
 ## What's new in this fork
 
-- **Areas of your life.** Notes are grouped by area instead of folder, from rules you write ("text in the path => Area"). Each area has its own colour and goes in the **brain**, the **spine** or the **body**. Areas are listed in a side panel with counts; click one to highlight it.
+- **Areas of your life.** Notes are grouped by area instead of folder, from rules you write ("text in the path => Area"). Each area has its own colour and goes in the **brain**, the **spine** or the **body**, or is spread through the whole body (**fill**). Areas are listed in a side panel with counts; click one to highlight it.
 - **A nervous system for a body.** Nerves leave the spinal cord on both sides at 16 levels, run out and down and fork twice, so together they fill a teardrop-shaped torso. Body areas each get whole nerves, top to bottom, and their dots are drawn bigger so the body fills out.
 - **Your backbone.** Mark areas as `spine` and every note in them fills the spinal cord, top to bottom in your area order, each area a length in proportion to its notes; their most linked-to notes are the biggest dots. Without spine areas, each area's most linked-to notes become 24 vertebrae instead (7 neck, 12 chest, 5 lower back), with areas taking turns so none crowds out the rest. Lists and indexes that mostly point out to other notes are left out.
 - **A bridge from brain to spine.** Your next 40 most-connected notes form a corpus callosum: an arch between the hemispheres that narrows into a stalk down to the top of the spine. Nerves between the brain and the body run through it.
@@ -40,7 +40,7 @@ A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen
 
 **Settings → Bright Anatomy** has two boxes:
 
-- **Areas**, one per line: `Name | #colour | brain, spine or body`. The order is the order in the brain, down the spine and in the side panel.
+- **Areas**, one per line: `Name | #colour | brain, spine, body or fill`. A `fill` area has no nerves of its own: its notes spread over every nerve, top to bottom, filling in around the body areas, which suits daily logs and journals. The order is the order in the brain, down the spine and in the side panel.
 - **Rules**, one per line: `text in a note's path => Area`. The first match wins; `=> Other` catches the rest.
 
 ```
