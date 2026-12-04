@@ -309,7 +309,7 @@ const branches: Region = {
 
 // the spinal cord as a thick column of notes: a point near height t, packed toward the middle
 export function cordPoint(t: number, r: () => number): Vec3 {
-	const c = spinePoint(Math.min(1, Math.max(0.15, t))), a = r() * Math.PI * 2, rad = Math.min(0.11, Math.abs(gauss(r)) * 0.04);
+	const c = spinePoint(Math.min(1, Math.max(0, t))), a = r() * Math.PI * 2, rad = Math.min(0.11, Math.abs(gauss(r)) * 0.04);
 	return [Math.cos(a) * rad, c[1], c[2] + Math.sin(a) * rad];
 }
 
@@ -333,7 +333,7 @@ export function outlinePoints(count: number, seed = 7): Float32Array {
 	return out;
 }
 
-// the body glow: the same nerve tree, its tips frayed like roots, around a bright spinal cord
+// the body glow: the same nerve tree, its tips frayed like roots, around a bright spinal cord that rises into the brain
 export function bodyPoints(count: number, seed = 11): Float32Array {
 	const r = rng(seed);
 	const out = new Float32Array(count * 3);
@@ -343,7 +343,7 @@ export function bodyPoints(count: number, seed = 11): Float32Array {
 			const s = Math.pow(r(), 0.75), q = branchPoint(Math.floor(r() * BRANCHES), s, r() < 0.5 ? -1 : 1, Math.floor(r() * (TWIGS * 2 + 1)) - TWIGS);
 			const fray = 0.006 + 0.05 * Math.max(0, s - 0.7);
 			p = [q[0] + gauss(r) * fray, q[1] + gauss(r) * fray, q[2] + gauss(r) * fray];
-		} else p = cordPoint(0.17 + r() * 0.83, r);
+		} else p = cordPoint(r(), r); // from inside the brain all the way down, so the cord joins the brain
 		out.set(p, i * 3);
 	}
 	return out;
