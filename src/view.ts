@@ -7,7 +7,7 @@ import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPa
 import type BrainiacPlugin from "./main";
 import { FORMS, LAYOUTS, Ctx, Label } from "./layouts";
 import { Entry, collectNotes, collectChats, tfidfVectors, ollamaVectors, layout, parseAreas } from "./data";
-import { regionByName, outlinePoints, bodyPoints, rng, Vec3, Region, cortexPool, Snapper, partitionPool, RIBS, VERTEBRAE, vertebraCenter, vertebraPoint, vertT, spinePoint, ribPoint, BRIDGE, bridgeCenter, bridgePoint } from "./shape";
+import { regionByName, outlinePoints, bodyPoints, rng, Vec3, Region, cortexPool, Snapper, partitionPool, BRANCHES, branchPoint, branchSite, branchT, cordPoint, VERTEBRAE, vertebraCenter, vertebraPoint, vertT, spinePoint, BRIDGE, bridgeCenter, bridgePoint } from "./shape";
 
 export const VIEW_TYPE = "bright-anatomy-view";
 
@@ -122,7 +122,7 @@ export class BrainView extends ItemView {
 	private nerves?: THREE.LineSegments;
 	private actTimer = 0;
 	private deg = new Map<string, number>();
-	private site: ({ kind: "spine"; v: number } | { kind: "bridge"; s: number } | { kind: "rib"; i: number; side: number; s: number } | { kind: "brain" | "other" })[] = [];
+	private site: ({ kind: "spine"; v: number } | { kind: "bridge"; s: number } | { kind: "branch"; i: number; side: number; s: number; twig: number } | { kind: "cord"; t: number } | { kind: "brain" | "other" })[] = [];
 	private menuPanel!: HTMLElement;
 	private nerveOf = new Map<number, [number, number][]>();
 	private nerveHi?: THREE.LineSegments;
@@ -370,7 +370,7 @@ export class BrainView extends ItemView {
 		for (const k of Object.keys(PALETTES)) pal.createEl("option", { text: k, value: k });
 		pal.value = s.palette;
 		pal.onchange = () => { s.palette = pal.value; void this.plugin.saveSettings(); this.recolor(); };
-		range("Point size", 0.3, 3, 0.05, () => s.pointSize, v => { s.pointSize = v; if (this.pointMat) this.pointMat.uniforms.uSize.value = v * 22; if (this.dustMat) this.dustMat.uniforms.uSize.value = v; if (this.bodyMat) this.bodyMat.uniforms.uSize.value = v * 1.15; });
+		range("Point size", 0.3, 5, 0.05, () => s.pointSize, v => { s.pointSize = v; if (this.pointMat) this.pointMat.uniforms.uSize.value = v * 22; if (this.dustMat) this.dustMat.uniforms.uSize.value = v; if (this.bodyMat) this.bodyMat.uniforms.uSize.value = v * 1.15; });
 		const cm = row("Colour mode").createEl("select");
 		for (const [t, v] of [["Areas", "areas"], ["Spectrum", "spectrum"], ["Quiet", "quiet"]]) cm.createEl("option", { text: t, value: v });
 		cm.value = s.colorMode;
@@ -618,7 +618,7 @@ export class BrainView extends ItemView {
 
 		// anatomy: folders split the cortex in proportion to their dots, then cerebellum/brainstem,
 		// the rest share the nerve tree in slices
-		type Slot = { snap?: Snapper; region?: Region; slice: number; of: number; lo?: number; hi?: number };
+		type Slot = { snap?: Snapper; region?: Region; slice: number; of: number; lo?: number; hi?: number; cord?: [number, number] };
 		const assign = new Map<string, Slot>();
 		const folders = names.filter(n => n !== "AI chats");
 		// dots per group decide how much brain each one gets
@@ -627,18 +627,29 @@ export class BrainView extends ItemView {
 		const totalDots = folders.reduce((n, f) => n + dots.get(f)!, 0);
 		// cortex: every folder with at least 0.4% of the dots; the rest go below
 		// grouped by area of life: the "doing" areas live in the body, each in its own band; the thinking ones in the brain
+		// the backbone areas fill the spinal cord itself
 		const bodyGroups = s.groupBy === "area" ? folders.filter(f => AR.body.includes(f)) : [];
-		const cortexGroups = folders.filter((f, i) => !bodyGroups.includes(f) && i < 10 && dots.get(f)! >= totalDots * 0.004);
-		const rest = folders.filter(f => !cortexGroups.includes(f) && !bodyGroups.includes(f));
-		// each body area gets whole ribs (at least one), in proportion to its notes
+		const cordGroups = s.groupBy === "area" ? folders.filter(f => AR.spine.includes(f)) : [];
+		const cortexGroups = folders.filter((f, i) => !bodyGroups.includes(f) && !cordGroups.includes(f) && i < 10 && dots.get(f)! >= totalDots * 0.004);
+		const rest = folders.filter(f => !cortexGroups.includes(f) && !bodyGroups.includes(f) && !cordGroups.includes(f));
+		// each body area gets whole nerves (at least one), in proportion to its notes
 		bodyGroups.sort((a, b) => AR.body.indexOf(a) - AR.body.indexOf(b));
 		const bodyDots = bodyGroups.reduce((n, f) => n + dots.get(f)!, 0);
-		let ribAt = 0;
+		let nerveAt = 0;
 		bodyGroups.forEach((f, j) => {
 			const left = bodyGroups.length - j - 1;
-			const n = j === bodyGroups.length - 1 ? RIBS - ribAt : Math.max(1, Math.min(RIBS - ribAt - left, Math.round(RIBS * dots.get(f)! / bodyDots)));
-			assign.set(f, { region: regionByName("ribs"), slice: 0, of: 1, lo: ribAt / RIBS, hi: (ribAt + n) / RIBS - 0.001 });
-			ribAt += n;
+			const n = j === bodyGroups.length - 1 ? BRANCHES - nerveAt : Math.max(1, Math.min(BRANCHES - nerveAt - left, Math.round(BRANCHES * dots.get(f)! / bodyDots)));
+			assign.set(f, { region: regionByName("branches"), slice: 0, of: 1, lo: nerveAt / BRANCHES, hi: (nerveAt + n) / BRANCHES - 0.001 });
+			nerveAt += n;
+		});
+		// spine areas share the cord from the brainstem down, in area order, each a length in proportion to its dots
+		cordGroups.sort((a, b) => AR.spine.indexOf(a) - AR.spine.indexOf(b));
+		const cordDots = cordGroups.reduce((n, f) => n + dots.get(f)!, 0);
+		let cordAt = 0.17;
+		cordGroups.forEach(f => {
+			const len = 0.81 * dots.get(f)! / cordDots;
+			assign.set(f, { slice: 0, of: 1, cord: [cordAt, cordAt + len] });
+			cordAt += len;
 		});
 
 		// the spine: each area's core notes (the ones most linked to), in area order from the top; lists and indexes, which mostly
@@ -660,16 +671,18 @@ export class BrainView extends ItemView {
 			const core = entries.filter(e => e.kind === "note" && (deg.get(e.id) ?? 0) >= 6 && deg.get(e.id)! <= 3 * (back.get(e.id) ?? 0))
 				.sort((a, b) => (deg.get(b.id) ?? 0) - (deg.get(a.id) ?? 0));
 			const byArea = names.map(n => core.filter(e => e.group === n).sort((a, b) => (back.get(b.id) ?? 0) - (back.get(a.id) ?? 0)));
-			// areas take turns until the 24 vertebrae are filled
+			// areas take turns until the 24 vertebrae are filled; with spine areas, the cord is their notes instead
+			// and their core notes are its biggest dots
 			const seats = byArea.map(() => 0);
-			for (let left = VERTEBRAE, k = 0; left > 0 && byArea.some(l => l.length > k); k++)
+			for (let left = cordGroups.length ? 0 : VERTEBRAE, k = 0; left > 0 && byArea.some(l => l.length > k); k++)
 				byArea.forEach((l, i) => { if (left > 0 && l.length > k) { seats[i]++; left--; } });
 			const spine = byArea.flatMap((l, i) => l.slice(0, seats[i]));
-			const bridge = core.filter(e => !spine.includes(e)).slice(0, BRIDGE);
+			const inCord = core.filter(e => cordGroups.includes(e.group));
+			const bridge = core.filter(e => !spine.includes(e) && !cordGroups.includes(e.group)).slice(0, BRIDGE);
 			const top = deg.get(core[0]?.id ?? "") ?? 1;
 			spine.forEach((e, i) => spineRank.set(e.id, i));
 			bridge.forEach((e, i) => bridgeAt.set(e.id, 1 - (i + 0.5) / bridge.length));
-			[...spine, ...bridge].forEach(e => {
+			[...spine, ...bridge, ...inCord].forEach(e => {
 				spineSize.set(e.id, 1.2 + 1.6 * Math.sqrt((deg.get(e.id) ?? 0) / top));
 			});
 		}
@@ -715,10 +728,12 @@ export class BrainView extends ItemView {
 			const onBridge = bridgeAt.get(e.id);
 			if (onSpine !== undefined) this.site[ei] = { kind: "spine", v: onSpine };
 			else if (onBridge !== undefined) this.site[ei] = { kind: "bridge", s: onBridge };
-			else if (a.region?.name === "ribs") {
-				const i = Math.min(RIBS - 1, Math.floor(Math.min(0.999, Math.max(0, u[1])) * RIBS));
-				this.site[ei] = { kind: "rib", i, side: u[0] < 0.5 ? -1 : 1, s: 0.1 + 0.88 * (u[0] < 0.5 ? u[0] * 2 : (u[0] - 0.5) * 2) };
-			} else this.site[ei] = { kind: a.snap ? "brain" : "other" };
+			else if (a.region?.name === "branches") this.site[ei] = { kind: "branch", ...branchSite(u) };
+			else if (a.cord) this.site[ei] = { kind: "cord", t: a.cord[0] + u[1] * (a.cord[1] - a.cord[0]) };
+			else this.site[ei] = { kind: a.snap ? "brain" : "other" };
+			const site = this.site[ei];
+			// the body and the backbone are thin, so their dots are drawn bigger to fill them out
+			const grow = site.kind === "branch" || site.kind === "cord" ? 1.6 : 1;
 			const r = rng(hashCode(e.id));
 			const b = Math.min(1, Math.max(0, (e.time - this.tMin) / span));
 			const sats = e.parts.length;
@@ -733,6 +748,9 @@ export class BrainView extends ItemView {
 				} else if (onBridge !== undefined) {
 					// this note is a slice of the bridge: its paragraphs reach across to both hemispheres
 					pa = k === 0 ? bridgeCenter(onBridge) : bridgePoint(onBridge, r);
+				} else if (site.kind === "cord") {
+					// a stretch of the cord: the note's paragraphs gather just above and below it
+					pa = cordPoint(k === 0 ? site.t : site.t + gauss(r) * 0.012, r);
 				} else if (a.snap) {
 					if (k === 0) anchor = a.snap.at(u);
 					const t = k === 0 ? anchor : [anchor[0] + gauss(r) * 0.035, anchor[1] + gauss(r) * 0.035, anchor[2] + gauss(r) * 0.035] as Vec3;
@@ -746,7 +764,7 @@ export class BrainView extends ItemView {
 				if (k > 0) do { ox = r() * 2 - 1; oy = r() * 2 - 1; oz = r() * 2 - 1; } while (ox * ox + oy * oy + oz * oz > 1);
 				rand.push(ox, oy, oz);
 				birth.push(b + (k === 0 ? 0 : r() * 0.004));
-				size.push(k === 0 ? (spineSize.get(e.id) ?? 1.0) : 0.2 + r() * 0.12);
+				size.push((k === 0 ? (spineSize.get(e.id) ?? 1.0) : 0.2 + r() * 0.12) * grow);
 				owner.push(ei);
 				part.push(k - 1);
 			}
@@ -758,7 +776,7 @@ export class BrainView extends ItemView {
 		this.rawBirth = birth;
 		this.births = birth.slice();
 		this.anatomyPos = Float32Array.from(posA);
-		// floating area labels with counts: brain areas just outside their patch, body areas beside their ribs
+		// floating area labels with counts: brain areas just outside their patch, body areas beside their nerves, spine areas beside the cord
 		this.anatomyLabels = this.groups.map((g, gi2): Label | null => {
 			let x = 0, y = 0, z = 0, n = 0, xr = 0, nr = 0;
 			entries.forEach((e, ei) => {
@@ -770,7 +788,7 @@ export class BrainView extends ItemView {
 			if (!n) return null;
 			x /= n; y /= n; z /= n;
 			const inBody = y < -0.6;
-			const p: Vec3 = inBody ? [xr + 0.12, y, z] : [x * 1.35, 0.12 + (y - 0.12) * 1.3, z * 1.35];
+			const p: Vec3 = AR.spine.includes(g.name) && s.groupBy === "area" ? [-0.3, y, z] : inBody ? [xr + 0.12, y, z] : [x * 1.35, 0.12 + (y - 0.12) * 1.3, z * 1.35];
 			return { text: `${g.name} ${g.count}`, p, kind: "group" };
 		}).filter((l): l is Label => l !== null);
 		// keep labels from piling up: brain areas in a column on each side, body areas in a column on the right
@@ -782,7 +800,8 @@ export class BrainView extends ItemView {
 		const brainL = this.anatomyLabels.filter(l => l.p[1] >= -0.6), bodyL = this.anatomyLabels.filter(l => l.p[1] < -0.6);
 		column(brainL.filter(l => l.p[0] < 0), -1.15, 0.17);
 		column(brainL.filter(l => l.p[0] >= 0), 1.15, 0.17);
-		column(bodyL, 1.25, 0.2);
+		column(bodyL.filter(l => l.p[0] >= 0), 1.25, 0.2);
+		column(bodyL.filter(l => l.p[0] < 0), -1.25, 0.2);
 		this.pointRand = Float32Array.from(rand);
 
 		const n = owner.length;
@@ -887,7 +906,7 @@ export class BrainView extends ItemView {
 			const nP: number[] = [], nC: number[] = [];
 			const seen = new Set<string>();
 			const SEG = 14;
-			// nervous system: a note's nerve leaves along its rib (like the nerves between ribs), or from its vertebra,
+			// nervous system: a note's nerve runs back along its branch, or leaves from its stretch of cord or its vertebra,
 			// or down from the brain through the bridge; it runs the spinal cord and branches out at the other end
 			const alongBridge = (s0: number, s1: number, ox: number) => {
 				const n = Math.max(2, Math.round(Math.abs(s1 - s0) / 0.1)), o: number[][] = [];
@@ -901,13 +920,15 @@ export class BrainView extends ItemView {
 			};
 			const out = (i: number, p: number[], rr: () => number): { pts: number[][]; t: number } => {
 				const st = this.site[i];
-				if (st.kind === "rib") {
+				if (st.kind === "branch") {
+					// back along its own nerve, through the forks, to the cord
 					const pts: number[][] = [p];
-					for (let k = 1; k <= 4; k++) { const q = ribPoint(st.i, st.s * (1 - k / 4.4), st.side); pts.push([q[0], q[1] - 0.012, q[2]]); }
-					const t = vertT(7 + st.i), c = spinePoint(t);
-					pts.push([st.side * 0.05, c[1], c[2] - 0.005]);
+					for (let k = 1; k <= 4; k++) pts.push(branchPoint(st.i, st.s * (1 - k / 4.4), st.side, st.twig));
+					const t = branchT(st.i), c = spinePoint(t);
+					pts.push([st.side * 0.03, c[1], c[2]]);
 					return { pts, t };
 				}
+				if (st.kind === "cord") { const c = spinePoint(st.t); return { pts: [p, [0, c[1], c[2]]], t: st.t }; }
 				if (st.kind === "spine") { const c = spinePoint(vertT(st.v)); return { pts: [p, [0, c[1], c[2]]], t: vertT(st.v) }; }
 				if (st.kind === "brain" || st.kind === "bridge") {
 					const s0 = bridgeS(i, p);

@@ -33,7 +33,7 @@ export interface BrainSettings {
 	groupBy: "area" | "folder" | "type" | "month";
 	areaRules: string;
 	rulesVersion: number; // bumped when the default areas change, so old saved rules get replaced
-	areas: string; // one per line: "Name | #colour | brain or body", in display order // one per line: "text in the note's path => Area"; first match wins
+	areas: string; // one per line: "Name | #colour | brain, body or spine", in display order // one per line: "text in the note's path => Area"; first match wins
 	showBody: boolean;
 	showLabels: boolean;
 	nerveBrightness: number;
@@ -110,16 +110,17 @@ export const DEFAULT_SETTINGS: BrainSettings = {
 	showScan: false,
 };
 
-// areas come from settings: "Name | #colour | brain or body", one per line, in display order
-export interface Areas { order: string[]; colors: Record<string, string>; body: string[] }
+// areas come from settings: "Name | #colour | brain, body or spine", one per line, in display order
+export interface Areas { order: string[]; colors: Record<string, string>; body: string[]; spine: string[] }
 export function parseAreas(text: string): Areas {
-	const out: Areas = { order: [], colors: {}, body: [] };
+	const out: Areas = { order: [], colors: {}, body: [], spine: [] };
 	for (const line of text.split("\n")) {
 		const [name, color, where] = line.split("|").map(x => x.trim());
 		if (!name) continue;
 		out.order.push(name);
 		if (/^#[0-9a-f]{3,8}$/i.test(color ?? "")) out.colors[name] = color;
 		if ((where ?? "").toLowerCase() === "body") out.body.push(name);
+		if ((where ?? "").toLowerCase() === "spine") out.spine.push(name);
 	}
 	return out;
 }

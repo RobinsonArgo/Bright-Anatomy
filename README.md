@@ -4,7 +4,7 @@
 
 <p align="center">Your Obsidian vault as a glowing 3D brain and body.</p>
 
-Every note is a bright dot, and every paragraph inside it is a smaller dot next to it. The thinking parts of your life fill the brain. The doing parts (people, health, hobbies) sit on a ribcage of light. Each area's core notes hold up the spine.
+Every note is a bright dot, and every paragraph inside it is a smaller dot next to it. The thinking parts of your life fill the brain. The areas you choose as your backbone fill the spinal cord. The doing parts (people, health, hobbies) sit on nerves that branch out of the cord like roots and fill the body.
 
 Part of the [Argo-Link](https://github.com/RobinsonArgo/Argo-Link) family: Argo-Link installs it, and its default areas fit an Argo-Link vault out of the box. It works in any vault.
 
@@ -12,11 +12,11 @@ A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen
 
 ## What's new in this fork
 
-- **Areas of your life.** Notes are grouped by area instead of folder, from rules you write ("text in the path => Area"). Each area has its own colour and goes either in the **brain** or in the **body**. Areas are listed in a side panel with counts; click one to highlight it.
-- **A skeleton.** A real spine (7 neck, 12 chest and 5 lower-back vertebrae, discs, sacrum and tailbone), 12 ribs hanging off the chest vertebrae and curving round to a breastbone, collarbones and a pelvis. Body areas each get whole ribs, top to bottom.
-- **Your core notes are the spine.** Each area's most linked-to notes become the 24 vertebrae, in area order from the top, with areas taking turns so none crowds out the rest. Lists and indexes that mostly point out to other notes are left out. Each note's paragraphs fill the bone's shape.
-- **A bridge from brain to spine.** Your next 40 most-connected notes form a corpus callosum: an arch between the hemispheres that narrows into a stalk down to the top vertebra. Nerves between the brain and the body run through it.
-- **A nervous system.** Your real links are drawn as nerves: from the ribs they run along the rib to the spine, travel the spinal cord, and branch out to the other note; brain links arc through the brain. Or switch to *Body outline*, where links swing out along the body's silhouette. Brightness slider included.
+- **Areas of your life.** Notes are grouped by area instead of folder, from rules you write ("text in the path => Area"). Each area has its own colour and goes in the **brain**, the **spine** or the **body**. Areas are listed in a side panel with counts; click one to highlight it.
+- **A nervous system for a body.** Nerves leave the spinal cord on both sides at 16 levels, run out and down and fork twice, so together they fill a teardrop-shaped torso. Body areas each get whole nerves, top to bottom, and their dots are drawn bigger so the body fills out.
+- **Your backbone.** Mark areas as `spine` and every note in them fills the spinal cord, top to bottom in your area order, each area a length in proportion to its notes; their most linked-to notes are the biggest dots. Without spine areas, each area's most linked-to notes become 24 vertebrae instead (7 neck, 12 chest, 5 lower back), with areas taking turns so none crowds out the rest. Lists and indexes that mostly point out to other notes are left out.
+- **A bridge from brain to spine.** Your next 40 most-connected notes form a corpus callosum: an arch between the hemispheres that narrows into a stalk down to the top of the spine. Nerves between the brain and the body run through it.
+- **A nervous system.** Your real links are drawn as nerves: from the body they run back along their nerve to the spinal cord, travel the spinal cord, and branch out to the other note; brain links arc through the brain. Or switch to *Body outline*, where links swing out along the body's silhouette. Brightness slider included.
 - **Link colours.** Keep each link in its two areas' colours, draw every link as a blood vessel (red artery fading to a blue vein), or as gold nerves.
 - **Brain scan** (its own button in the top bar). Notes, links and average links; your 5 most-connected notes; insights (unlinked notes, busiest month, this month against last).
 - **Area labels** with counts float beside each area.
@@ -40,12 +40,12 @@ A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen
 
 **Settings → Bright Anatomy** has two boxes:
 
-- **Areas**, one per line: `Name | #colour | brain or body`. The order is the order in the brain and in the side panel.
+- **Areas**, one per line: `Name | #colour | brain, spine or body`. The order is the order in the brain, down the spine and in the side panel.
 - **Rules**, one per line: `text in a note's path => Area`. The first match wins; `=> Other` catches the rest.
 
 ```
 School | #3f7dff | brain
-Projects | #5ee36a | brain
+Projects | #5ee36a | spine
 People | #ff6fae | body
 Hobbies | #ff8c3a | body
 ```
@@ -58,7 +58,7 @@ Hobbies => Hobbies
 => Other
 ```
 
-The defaults match the [Argo-Link](https://github.com/RobinsonArgo/Argo-Link) study vault (Classes, Concepts, Study Tools, Reading, Projects, Plans & Money, Daily Life in the brain; People, Health & Fitness, Hobbies on the ribs) and common folder names. Change them to match your vault.
+The defaults match the [Argo-Link](https://github.com/RobinsonArgo/Argo-Link) study vault (Classes, Concepts, Study Tools, Reading, Projects, Plans & Money, Daily Life in the brain; People, Health & Fitness, Hobbies on the body's nerves) and common folder names. Change them to match your vault.
 
 ## Install
 

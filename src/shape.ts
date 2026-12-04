@@ -251,13 +251,6 @@ export function vertebraPoint(v: number, r: () => number): Vec3 {
 	const side = r() < 0.5 ? -1 : 1, s = r();
 	return [side * (R * 0.5 + s * R * 1.3), c[1] + (r() - 0.5) * 0.012, c[2] - R * 0.15 - s * R * 0.35];
 }
-// the sacrum: a shield-shaped bone below the last vertebra, then the tailbone
-function sacrumPoint(r: () => number): Vec3 {
-	const t0 = vertT(VERTEBRAE - 1) + 0.025, s = r(), t = t0 + s * (1.02 - t0), c = spinePoint(Math.min(1, t));
-	const w = (1 - s) * 0.16 + 0.015;
-	return [(r() - 0.5) * 2 * w, c[1] - (t > 1 ? (t - 1) * 3.4 : 0), c[2] + 0.06 * (1 - s) + gauss(r) * 0.01];
-}
-
 // the bridge: a corpus callosum arching front to back between the hemispheres, then a stalk down to the top vertebra
 export const BRIDGE = 40;
 const BRIDGE_PATH: Vec3[] = [[0, 0.08, 0.3], [0, 0.2, 0.42], [0, 0.36, 0.3], [0, 0.42, 0], [0, 0.34, -0.3], [0, 0.18, -0.4], [0, 0.02, -0.28], spinePoint(0), spinePoint(0.09), spinePoint(0.17)];
@@ -278,33 +271,49 @@ export function bridgePoint(s: number, r: () => number): Vec3 {
 	return [x, c[1] + Math.sin(a) * rr * h + (1 - stalk) * x * x * 1.2, c[2] + gauss(r) * h * 0.5];
 }
 
-// the ribcage: 12 ribs hanging off the thoracic vertebrae, curving round to the breastbone
-export const RIBS = 12;
-export function ribPoint(i: number, s: number, side: number): Vec3 {
-	// i: rib 0 (top) to 11; s: 0 at the spine, 1 at the front
-	const t = vertT(7 + i);
-	const c = spinePoint(t);
-	const f = (i + 1) / (RIBS + 1);
-	const W = 0.4 + 0.62 * Math.sin(Math.PI * Math.min(1, f * 1.1));
-	const D = 0.3 + 0.24 * Math.sin(Math.PI * f);
-	const reach = i < 7 ? 1 : 1 - (i - 6) * 0.13; // the lower ribs stop short of the breastbone
-	const ph = s * Math.PI * reach;
-	return [side * W * Math.sin(ph), c[1] - 0.3 * Math.sin(ph / 2) * (0.5 + f), c[2] + D - D * Math.cos(ph)];
+// the body: a nervous system like a tree's roots. Nerves leave the spinal cord on both sides at every level and fork
+// as they fan out and down, filling the outline of a torso
+export const BRANCHES = 16; // per side
+export const TWIGS = 2; // forks each side of the main nerve: twig runs from -TWIGS (upper) to TWIGS (lower)
+export function branchT(i: number) { return 0.2 + (i + 0.5) / BRANCHES * 0.76; }
+// half-width of the torso at spine height t: widest across the chest, closing in toward the bottom like a teardrop
+function torsoW(t: number) { return 0.2 + 0.95 * Math.exp(-Math.pow((t - 0.42) / 0.3, 2)); }
+// a point on nerve i: s from the cord (0) to the tip (1); forks open at a third of the way out and again at two thirds
+export function branchPoint(i: number, s: number, side: number, twig: number): Vec3 {
+	const t = branchT(i), c = spinePoint(t), W = torsoW(t);
+	const f1 = Math.max(0, s - 0.3), f2 = Math.max(0, s - 0.64), k = Math.sign(twig);
+	const spread = k * (0.5 * f1 + (Math.abs(twig) >= TWIGS ? 0.45 : -0.2) * f2);
+	const depth = (i % 2 ? 1 : -1) * 0.35 * spread + 0.3 * W * Math.sin(Math.PI * 0.6 * s);
+	// nerves run out and down, steeper lower on the body, and fan apart where they fork
+	return [
+		side * W * s * (1 - 0.25 * Math.abs(spread)) + 0.015 * Math.sin(s * 9 + i),
+		c[1] - (0.75 - 0.35 * t) * Math.pow(s, 1.3) - spread * 0.55,
+		c[2] + 0.04 + depth,
+	];
 }
-
-// notes that live in the body sit along the ribs; u[1] picks the rib (top to bottom), u[0] the side and the spot along it
-const ribs: Region = {
-	name: "ribs",
+// where a body note sits: u[1] picks the nerve (top to bottom), u[0] the side and how far out, u[2] the fork
+export function branchSite(u: Vec3) {
+	const i = Math.min(BRANCHES - 1, Math.floor(Math.min(0.999, Math.max(0, u[1])) * BRANCHES));
+	const side = u[0] < 0.5 ? -1 : 1;
+	const s = 0.12 + 0.86 * (u[0] < 0.5 ? u[0] * 2 : (u[0] - 0.5) * 2);
+	const twig = Math.round(Math.min(1, Math.max(0, u[2])) * TWIGS * 2) - TWIGS;
+	return { i, side, s, twig };
+}
+const branches: Region = {
+	name: "branches",
 	sample(u, r) {
-		const i = Math.min(RIBS - 1, Math.floor(Math.min(0.999, Math.max(0, u[1])) * RIBS));
-		const side = u[0] < 0.5 ? -1 : 1;
-		const s = 0.1 + 0.88 * (u[0] < 0.5 ? u[0] * 2 : (u[0] - 0.5) * 2);
-		const p = ribPoint(i, s, side), j = 0.03;
-		return [p[0] + gauss(r) * j, p[1] + gauss(r) * j, p[2] + gauss(r) * j * 0.7];
+		const b = branchSite(u), p = branchPoint(b.i, b.s, b.side, b.twig), j = 0.018;
+		return [p[0] + gauss(r) * j, p[1] + gauss(r) * j, p[2] + gauss(r) * j];
 	},
 };
 
-export const REGIONS: Region[] = [cerebellum, brainstem, spine, nerves, ribs];
+// the spinal cord as a thick column of notes: a point near height t, packed toward the middle
+export function cordPoint(t: number, r: () => number): Vec3 {
+	const c = spinePoint(Math.min(1, Math.max(0.15, t))), a = r() * Math.PI * 2, rad = Math.min(0.11, Math.abs(gauss(r)) * 0.04);
+	return [Math.cos(a) * rad, c[1], c[2] + Math.sin(a) * rad];
+}
+
+export const REGIONS: Region[] = [cerebellum, brainstem, spine, nerves, branches];
 
 export function regionByName(n: string) {
 	return REGIONS.find(r => r.name === n)!;
@@ -324,38 +333,17 @@ export function outlinePoints(count: number, seed = 7): Float32Array {
 	return out;
 }
 
-// the body: a skeleton of light (ribs, breastbone, collarbones, spine and pelvis) hanging under the brain
+// the body glow: the same nerve tree, its tips frayed like roots, around a bright spinal cord
 export function bodyPoints(count: number, seed = 11): Float32Array {
 	const r = rng(seed);
 	const out = new Float32Array(count * 3);
-	const top = ribPoint(0, 1, 1), low = ribPoint(6, 1, 1);
 	for (let i = 0; i < count; i++) {
-		const k = r();
 		let p: Vec3;
-		if (k < 0.6) {
-			p = ribPoint(Math.floor(r() * RIBS), r(), r() < 0.5 ? -1 : 1);
-			p = [p[0] + gauss(r) * 0.012, p[1] + gauss(r) * 0.012, p[2] + gauss(r) * 0.012];
-		} else if (k < 0.68) {
-			// breastbone down the front
-			const s = r();
-			p = [gauss(r) * 0.03, top[1] + (low[1] - top[1]) * s, top[2] + (low[2] - top[2]) * s + gauss(r) * 0.01];
-		} else if (k < 0.76) {
-			// collarbones from the top of the breastbone out to the shoulders
-			const side = r() < 0.5 ? -1 : 1, s = r();
-			p = [side * s * 1.0, top[1] + 0.12 + 0.06 * s, top[2] - 0.35 * s + gauss(r) * 0.01];
-		} else if (k < 0.88) {
-			// the spine: 24 vertebrae, thin discs between them, the sacrum and tailbone
-			const q = r();
-			if (q < 0.78) p = vertebraPoint(Math.floor(r() * VERTEBRAE), r);
-			else if (q < 0.88) {
-				const v = Math.floor(r() * (VERTEBRAE - 1)), c = spinePoint((vertT(v) + vertT(v + 1)) / 2), R = vertSize(v), a = r() * Math.PI * 2;
-				p = [Math.cos(a) * R * 0.9, c[1], c[2] + R + Math.sin(a) * R * 0.7];
-			} else p = sacrumPoint(r);
-		} else {
-			// pelvis: a wide bowl at the bottom of the spine
-			const c = spinePoint(0.96), a = r() * Math.PI * 2, k2 = 0.75 + 0.25 * r();
-			p = [Math.cos(a) * 0.7 * k2, c[1] - 0.08 * Math.abs(Math.sin(a)) - 0.1 * r(), c[2] + 0.2 + Math.sin(a) * 0.32 * k2];
-		}
+		if (r() < 0.78) {
+			const s = Math.pow(r(), 0.75), q = branchPoint(Math.floor(r() * BRANCHES), s, r() < 0.5 ? -1 : 1, Math.floor(r() * (TWIGS * 2 + 1)) - TWIGS);
+			const fray = 0.006 + 0.05 * Math.max(0, s - 0.7);
+			p = [q[0] + gauss(r) * fray, q[1] + gauss(r) * fray, q[2] + gauss(r) * fray];
+		} else p = cordPoint(0.17 + r() * 0.83, r);
 		out.set(p, i * 3);
 	}
 	return out;
