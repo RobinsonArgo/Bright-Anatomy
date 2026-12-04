@@ -230,8 +230,9 @@ export class Snapper {
 
 // a real spine: 7 neck (cervical), 12 chest (thoracic) and 5 lower-back (lumbar) vertebrae, then the sacrum
 export const VERTEBRAE = 24;
+export const BACKBONE = 20; // with spine areas, how many of their most-connected notes become the vertebrae
 export function vertT(v: number) { return 0.17 + (v + 0.5) / (VERTEBRAE + 2) * 0.83; }
-export function vertSize(v: number) { return v < 7 ? 0.05 + v * 0.002 : v < 19 ? 0.064 + (v - 7) * 0.0025 : 0.094 + (v - 19) * 0.004; }
+export function vertSize(v: number) { return 1.3 * (v < 7 ? 0.05 + v * 0.002 : v < 19 ? 0.064 + (v - 7) * 0.0025 : 0.094 + (v - 19) * 0.004); }
 export function vertebraCenter(v: number): Vec3 { const c = spinePoint(vertT(v)), R = vertSize(v); return [0, c[1], c[2] + R]; }
 // a point on vertebra v: the round body in front, the arch around the cord, the spike behind, the wings to the sides
 export function vertebraPoint(v: number, r: () => number): Vec3 {
@@ -339,11 +340,13 @@ export function bodyPoints(count: number, seed = 11): Float32Array {
 	const out = new Float32Array(count * 3);
 	for (let i = 0; i < count; i++) {
 		let p: Vec3;
-		if (r() < 0.78) {
+		const k = r();
+		if (k < 0.7) {
 			const s = Math.pow(r(), 0.75), q = branchPoint(Math.floor(r() * BRANCHES), s, r() < 0.5 ? -1 : 1, Math.floor(r() * (TWIGS * 2 + 1)) - TWIGS);
 			const fray = 0.006 + 0.05 * Math.max(0, s - 0.7);
 			p = [q[0] + gauss(r) * fray, q[1] + gauss(r) * fray, q[2] + gauss(r) * fray];
-		} else p = cordPoint(r(), r); // from inside the brain all the way down, so the cord joins the brain
+		} else if (k < 0.86) p = vertebraPoint(Math.floor(r() * VERTEBRAE), r); // the bones, so the spine reads as a spine
+		else p = cordPoint(r(), r); // from inside the brain all the way down, so the cord joins the brain
 		out.set(p, i * 3);
 	}
 	return out;
