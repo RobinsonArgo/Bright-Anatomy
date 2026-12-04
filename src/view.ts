@@ -685,18 +685,16 @@ export class BrainView extends ItemView {
 			const core = entries.filter(e => e.kind === "note" && (deg.get(e.id) ?? 0) >= 6 && deg.get(e.id)! <= 3 * (back.get(e.id) ?? 0))
 				.sort((a, b) => (deg.get(b.id) ?? 0) - (deg.get(a.id) ?? 0));
 			const byArea = names.map(n => core.filter(e => e.group === n).sort((a, b) => (back.get(b.id) ?? 0) - (back.get(a.id) ?? 0)));
-			// areas take turns until the 24 vertebrae are filled; with spine areas, the vertebrae are only their
-			// BACKBONE most-connected notes (core notes first), in area order from the top, spread over the whole spine
+			// without spine areas, areas take turns until the 24 vertebrae are filled
 			const seats = byArea.map(() => 0);
 			for (let left = spineGroups.length ? 0 : VERTEBRAE, k = 0; left > 0 && byArea.some(l => l.length > k); k++)
 				byArea.forEach((l, i) => { if (left > 0 && l.length > k) { seats[i]++; left--; } });
-			const backbone = entries.filter(e => e.kind === "note" && spineGroups.includes(e.group))
-				.sort((a, b) => Number(core.includes(b)) - Number(core.includes(a)) || (deg.get(b.id) ?? 0) - (deg.get(a.id) ?? 0))
-				.slice(0, BACKBONE)
-				.sort((a, b) => AR.spine.indexOf(a.group) - AR.spine.indexOf(b.group) || (deg.get(b.id) ?? 0) - (deg.get(a.id) ?? 0));
+			// with spine areas, the vertebrae are simply the vault's BACKBONE most-linked notes, from any area (an index,
+			// a to-do list, a course hub), the most linked at the top nearest the brain
+			const backbone = entries.filter(e => e.kind === "note").sort((a, b) => (deg.get(b.id) ?? 0) - (deg.get(a.id) ?? 0)).slice(0, BACKBONE);
 			const spine = spineGroups.length ? backbone : byArea.flatMap((l, i) => l.slice(0, seats[i]));
 			const bridge = core.filter(e => !spine.includes(e) && !spineGroups.includes(e.group)).slice(0, BRIDGE);
-			const top = deg.get(core[0]?.id ?? "") ?? 1;
+			const top = Math.max(1, ...[...spine, ...bridge].map(e => deg.get(e.id) ?? 0));
 			spine.forEach((e, i) => spineRank.set(e.id, Math.round((i + 0.5) * VERTEBRAE / spine.length - 0.5)));
 			bridge.forEach((e, i) => bridgeAt.set(e.id, 1 - (i + 0.5) / bridge.length));
 			[...spine, ...bridge].forEach(e => {

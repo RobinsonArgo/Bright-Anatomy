@@ -230,7 +230,7 @@ export class Snapper {
 
 // a real spine: 7 neck (cervical), 12 chest (thoracic) and 5 lower-back (lumbar) vertebrae, then the sacrum
 export const VERTEBRAE = 24;
-export const BACKBONE = 20; // with spine areas, how many of their most-connected notes become the vertebrae
+export const BACKBONE = 20; // with spine areas, how many of the vault's most-linked notes become the vertebrae
 export function vertT(v: number) { return 0.17 + (v + 0.5) / (VERTEBRAE + 2) * 0.83; }
 export function vertSize(v: number) { return 1.3 * (v < 7 ? 0.05 + v * 0.002 : v < 19 ? 0.064 + (v - 7) * 0.0025 : 0.094 + (v - 19) * 0.004); }
 export function vertebraCenter(v: number): Vec3 { const c = spinePoint(vertT(v)), R = vertSize(v); return [0, c[1], c[2] + R]; }
