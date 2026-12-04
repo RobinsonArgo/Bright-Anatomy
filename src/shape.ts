@@ -288,16 +288,16 @@ function growTree(): Nerve[] {
 		let p = p0, d = dir;
 		for (let k = 1; k <= steps; k++) {
 			// each step bends toward straight down, twigs more than roots, and wanders a little
-			d = norm([d[0] + gauss(r) * 0.07, d[1] - (0.026 + 0.02 * depth) + gauss(r) * 0.03, d[2] + gauss(r) * 0.07]);
+			d = norm([d[0] + gauss(r) * 0.07, d[1] - (0.02 + 0.02 * depth) + gauss(r) * 0.03, d[2] + gauss(r) * 0.07]);
 			p = [p[0] + d[0] * len / steps, p[1] + d[1] * len / steps, p[2] + d[2] * len / steps];
 			pts.push(p);
 			if (depth < 3 && k > steps * 0.2 && k < steps * 0.9 && r() < (depth === 0 ? 0.3 : 0.22)) kids.push([k, d]);
 		}
 		for (const [k, kd] of kids)
-			grow(pts[k], norm([kd[0] + side * (0.15 + 0.4 * r()), kd[1] - 0.2 - 0.3 * r(), kd[2] + gauss(r) * 0.6]), len * (0.4 + 0.3 * r()), depth + 1, me, k, root, side);
+			grow(pts[k], norm([kd[0] + side * (0.3 + 0.5 * r()), kd[1] - 0.2 - 0.3 * r(), kd[2] + gauss(r) * 0.6]), len * (0.4 + 0.3 * r()), depth + 1, me, k, root, side);
 	};
 	for (let i = 0; i < ROOTS; i++) for (const side of [-1, 1]) {
-		const t = rootT(i) + (r() - 0.5) * 0.025, c = spinePoint(t), a = 0.2 + 0.85 * t;
+		const t = rootT(i) + (r() - 0.5) * 0.025, c = spinePoint(t), a = 0.12 + 0.7 * t;
 		grow([side * 0.02, c[1], c[2]], norm([side * Math.cos(a), -Math.sin(a), gauss(r) * 0.3]), (0.55 + 0.6 * t) * (0.85 + 0.3 * r()), 0, -1, 0, i, side);
 	}
 	// below the cord, a horse's tail of nerves (the cauda equina) hangs almost straight down, carrying the line to the bottom
@@ -367,7 +367,7 @@ export function outlinePoints(count: number, seed = 7): Float32Array {
 	const cortex = cortexPool(Math.floor(count * 0.55), seed + 1).pts;
 	const out = new Float32Array(count * 3);
 	out.set(cortex, 0);
-	const rest = [cerebellum, cerebellum, brainstem]; // the body has its own glow, the root tree
+	const rest = [brainstem]; // the body has its own glow, the root tree; the cerebellum's box-shaped dust read as a patch under the brain
 	for (let i = cortex.length / 3; i < count; i++) {
 		const p = rest[Math.floor(r() * rest.length)].sample([r(), r(), r()], r);
 		out.set(p, i * 3);

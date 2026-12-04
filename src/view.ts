@@ -827,7 +827,7 @@ export class BrainView extends ItemView {
 		dgeo.setAttribute("position", new THREE.BufferAttribute(outlinePoints(20000), 3));
 		this.dustMat = new THREE.ShaderMaterial({
 			vertexShader: DUST_VERT, fragmentShader: DUST_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize }, uAlpha: { value: 0.3 }, uColor: { value: new THREE.Color(0x8fa3c8) } },
+			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize }, uAlpha: { value: 0.6 }, uColor: { value: new THREE.Color(0xb4c4e6) } },
 		});
 		this.dust = new THREE.Points(dgeo, this.dustMat);
 		this.dust.frustumCulled = false;
