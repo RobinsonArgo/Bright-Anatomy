@@ -372,8 +372,36 @@ export function shoulderPoint(part: number, s: number, side: number): Vec3 {
 		const v = s, w = 0.32 * (1 - v) * Math.sin(Math.PI * Math.min(1, 0.2 + v));
 		return [side * (0.62 - 0.12 * v + (((s * 7919) % 1) - 0.5) * w), sh[1] - 0.05 - 0.7 * v, sh[2] - 0.12 - 0.08 * Math.sin(Math.PI * v)];
 	}
-	// upper arm: out from the shoulder and curving down beside the ribs
-	return [sh[0] + side * (0.1 * Math.sin(Math.PI * 0.5 * s) + 0.05), sh[1] - 0.12 - 0.75 * s, sh[2] + 0.06 * s];
+	// upper arm: out from the shoulder and curving down beside the ribs to the elbow
+	const el: Vec3 = [sh[0] + side * 0.15, sh[1] - 0.87, sh[2] + 0.06];
+	if (part === 2) return [sh[0] + side * (0.1 * Math.sin(Math.PI * 0.5 * s) + 0.05), sh[1] - 0.12 - 0.75 * s, sh[2] + 0.06 * s];
+	// forearm: two bones side by side from the elbow down to the wrist
+	const wr: Vec3 = [el[0] + side * 0.06, el[1] - 0.72, el[2] + 0.12];
+	if (part === 3 || part === 4) { const o = part === 3 ? -0.025 : 0.025; return [el[0] + (wr[0] - el[0]) * s + o, el[1] + (wr[1] - el[1]) * s, el[2] + (wr[2] - el[2]) * s + o]; }
+	// hand: five fingers fanning down from the wrist (s picks the finger and the spot along it)
+	const f = Math.min(4, Math.floor(s * 5)), q = s * 5 - f, a = (f - 2) * 0.12;
+	return [wr[0] + side * Math.sin(a) * 0.3 * q, wr[1] - 0.05 - Math.cos(a) * 0.3 * q, wr[2] + (f - 2) * 0.03 * q];
+}
+// the breastbone as a plate: a wide handle at the top, a long body, and a small tip; u runs across it, s down it
+export function sternumPoint(s: number, u: number): Vec3 {
+	const top = ribPoint(0, 1, 1), low = ribPoint(6, 1, 1), y = top[1] + 0.06 + (low[1] - top[1] - 0.18) * s;
+	const w = s < 0.22 ? 0.13 - 0.2 * s : s < 0.92 ? 0.075 : 0.075 * (1 - (s - 0.92) / 0.08) + 0.01;
+	return [(u - 0.5) * 2 * w, y, top[2] + (low[2] - top[2]) * s + 0.02];
+}
+// cartilage from the front of the lower ribs, curving up to the bottom of the breastbone
+export function cartilagePoint(i: number, s: number, side: number): Vec3 {
+	const a = ribPoint(i, 1, side), b = sternumPoint(0.9, 0.5);
+	return [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * Math.pow(s, 0.6), a[2] + (b[2] - a[2]) * s];
+}
+// the pelvis at the foot of the spine: the sacrum, the two hip wings, the ring that runs round to the front,
+// and the thigh bones hanging from the hip sockets
+export function pelvisPoint(part: number, s: number, side: number): Vec3 {
+	const c = spinePoint(0.95), sock: Vec3 = [side * 0.5, c[1] - 0.32, c[2] + 0.28];
+	if (part === 0) { const w = 0.16 * (1 - s); return [side * w * Math.sin(s * 9) * 0.6 + side * w * 0.4, c[1] - 0.45 * s, c[2] - 0.03 + 0.08 * s]; } // sacrum and tailbone
+	if (part === 1) { const a = s * Math.PI; return [side * (0.14 + 0.58 * Math.sin(a * 0.5)), c[1] + 0.3 * Math.sin(a) - 0.05 - 0.27 * s, c[2] + 0.05 + 0.3 * s * s]; } // hip wing rim
+	if (part === 2) { const a = s * Math.PI; return [side * (0.12 + 0.36 * Math.sin(a)), c[1] - 0.2 - 0.1 * s, c[2] + 0.04 + 0.46 * (1 - Math.cos(a)) / 2]; } // the ring round to the front
+	if (part === 3) return [sock[0] * (1 - s * 0.85), sock[1] - 0.12 * Math.sin(s * Math.PI) - 0.08 * s, sock[2] + 0.2 * s]; // the lower arch to the front
+	return [sock[0] - side * 0.1 * s, sock[1] - 1.05 * s, sock[2] - 0.02 * s]; // thigh bone
 }
 // every body area gets levels from the top down: first the 12 ribs, then the roots below them
 export const BODY_LEVELS = RIBS + ROOTS;
@@ -417,17 +445,23 @@ const TREE_LEN = TREE.reduce((n, nv) => n + nv.len, 0);
 export function bodyPoints(count: number, seed = 11): Float32Array {
 	const r = rng(seed);
 	const out = new Float32Array(count * 3);
-	const top = ribPoint(0, 1, 1), low = ribPoint(6, 1, 1);
 	const bead = (v: number, n: number) => (Math.round(v * n) + gauss(r) * 0.12) / n; // dots gather in beads, so bones read as dotted lines
 	const j = (p: Vec3, a: number): Vec3 => [p[0] + gauss(r) * a, p[1] + gauss(r) * a, p[2] + gauss(r) * a];
 	for (let i = 0; i < count; i++) {
 		let p: Vec3;
 		const k = r();
-		if (k < 0.24) p = j(ribPoint(Math.floor(r() * RIBS), Math.min(1, Math.max(0, bead(r(), 34))), r() < 0.5 ? -1 : 1), 0.009);
-		else if (k < 0.28) { const s = bead(r(), 18); p = j([0, top[1] + (low[1] - top[1]) * s, top[2] + (low[2] - top[2]) * s], 0.012); } // breastbone
-		else if (k < 0.34) { const part = Math.floor(r() * 3); p = j(shoulderPoint(part, part === 1 ? r() : Math.min(1, Math.max(0, bead(r(), 26))), r() < 0.5 ? -1 : 1), part === 1 ? 0.02 : 0.009); }
-		else if (k < 0.5) p = vertebraPoint(Math.floor(r() * VERTEBRAE), r);
-		else if (k < 0.66) p = cordPoint(r(), r); // from inside the brain all the way down, so the cord joins the brain
+		const sd = r() < 0.5 ? -1 : 1, b1 = (n: number) => Math.min(1, Math.max(0, bead(r(), n)));
+		if (k < 0.18) p = j(ribPoint(Math.floor(r() * RIBS), b1(34), sd), 0.009);
+		else if (k < 0.2) p = j(cartilagePoint(7 + Math.floor(r() * 3), b1(10), sd), 0.007);
+		else if (k < 0.245) p = j(sternumPoint(b1(22), r()), 0.006); // the breastbone plate
+		else if (k < 0.33) {
+			// collarbones, shoulder blades, upper arms, both forearm bones and the hands
+			const part = [0, 1, 2, 2, 3, 4, 5][Math.floor(r() * 7)];
+			p = j(shoulderPoint(part, part === 1 || part === 5 ? r() : b1(24), sd), part === 1 ? 0.02 : 0.008);
+		} else if (k < 0.39) { const part = [0, 1, 1, 2, 3][Math.floor(r() * 5)]; p = j(pelvisPoint(part, part === 0 ? r() : b1(26), sd), part === 0 ? 0.015 : 0.009); }
+		else if (k < 0.42) p = j(pelvisPoint(4, b1(26), sd), 0.009);
+		else if (k < 0.55) p = vertebraPoint(Math.floor(r() * VERTEBRAE), r);
+		else if (k < 0.69) p = cordPoint(r(), r); // from inside the brain all the way down, so the cord joins the brain
 		else {
 			// a spot on the roots picked by length, thin and frayed toward the tips
 			let at = r() * TREE_LEN, n = 0;

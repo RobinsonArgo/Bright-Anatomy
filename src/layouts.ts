@@ -44,6 +44,10 @@ export const FORMS: FormDef[] = [
 	{ id: "folders", name: "Folders", hint: "boxes sized by folder" },
 	{ id: "calendar", name: "Calendar", hint: "every day you wrote" },
 	{ id: "clock", name: "Clock", hint: "what hour you write" },
+	{ id: "chord", name: "Chord", hint: "areas round a ring, links across it" },
+	{ id: "returns", name: "Returns", hint: "what you keep coming back to" },
+	{ id: "balance", name: "Balance", hint: "last 90 days against the 90 before" },
+	{ id: "ranks", name: "Ranks", hint: "each area's rank month by month" },
 ];
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -516,6 +520,100 @@ function share(ctx: Ctx): LayoutResult {
 	return res;
 }
 
+// areas as arcs round a ring, sized by notes; turn Links on and the links cross the ring as chords
+function chord(ctx: Ctx): LayoutResult {
+	const res = result(ctx.entries.length, true);
+	const G = ctx.groups.length, tot = ctx.entries.length || 1, gap = 0.04, R = 1.9;
+	const free = Math.PI * 2 - gap * G, start: number[] = [];
+	let a = -Math.PI / 2;
+	ctx.groups.forEach(g => { start.push(a); a += free * g.count / tot + gap; });
+	ctx.entries.forEach((_, i) => {
+		const g = ctx.gi[i], span = free * ctx.groups[g].count / tot;
+		const t = start[g] + ctx.u[i][0] * span, r = R + (ctx.u[i][1] - 0.5) * 0.18;
+		res.anchor.set([Math.cos(t) * r, Math.sin(t) * r, 0], i * 3);
+		res.spread[i] = 0.015;
+	});
+	ctx.groups.forEach((g, k) => {
+		const m = start[k] + free * g.count / tot / 2;
+		res.labels.push({ text: `${g.name} ${g.count}`, p: [Math.cos(m) * (R + 0.35), Math.sin(m) * (R + 0.35), 0], kind: "group" });
+	});
+	res.stat = "Turn on Links to see which areas connect across the ring.";
+	return res;
+}
+
+// a row per area, most-returned-to first: dots by week across time, and how many weeks you came back to it
+function returns(ctx: Ctx): LayoutResult {
+	const res = result(ctx.entries.length, true);
+	const G = ctx.groups.length, WEEK = 7 * 864e5;
+	const weeks = ctx.groups.map(() => new Set<number>());
+	ctx.entries.forEach((e, i) => weeks[ctx.gi[i]].add(Math.floor(e.time / WEEK)));
+	const order = ctx.groups.map((_, i) => i).sort((a, b) => weeks[b].size - weeks[a].size);
+	const rowOf = new Map(order.map((g, r) => [g, r]));
+	const W = 6, dy = Math.min(0.36, 4.2 / G), x0 = -W / 2 + 0.4, y0 = (G - 1) * dy / 2;
+	ctx.entries.forEach((e, i) => {
+		const row = rowOf.get(ctx.gi[i])!;
+		res.anchor.set([x0 + tNorm(ctx, e.time) * W, y0 - row * dy + (ctx.u[i][1] - 0.5) * dy * 0.5, 0], i * 3);
+		res.spread[i] = dy * 0.06;
+	});
+	order.forEach((g, r) => res.labels.push({ text: `${ctx.groups[g].name} · ${weeks[g].size} wk`, p: [x0 - 0.15, y0 - r * dy, 0], kind: "axis" }));
+	const top = order[0];
+	if (top !== undefined) res.stat = `You came back to ${ctx.groups[top].name} in ${weeks[top].size} different weeks.`;
+	return res;
+}
+
+// a see-saw per area: the 90 days before on the left, the last 90 days on the right, so you see where attention moved
+function balance(ctx: Ctx): LayoutResult {
+	const res = result(ctx.entries.length, true);
+	const G = ctx.groups.length, P = 90 * 864e5, now = ctx.tMax;
+	const side = ctx.entries.map(e => (e.time > now - P ? 1 : e.time > now - 2 * P ? -1 : 0));
+	const cnt = ctx.groups.map(() => [0, 0]);
+	ctx.entries.forEach((_, i) => { if (side[i]) cnt[ctx.gi[i]][side[i] > 0 ? 1 : 0]++; });
+	const most = Math.max(1, ...cnt.flat()), W = 2.6;
+	const order = ctx.groups.map((_, i) => i).sort((a, b) => (cnt[b][1] - cnt[b][0]) - (cnt[a][1] - cnt[a][0]));
+	const rowOf = new Map(order.map((g, r) => [g, r]));
+	const dy = Math.min(0.34, 4 / G), y0 = (G - 1) * dy / 2;
+	ctx.entries.forEach((_, i) => {
+		const g = ctx.gi[i], y = y0 - rowOf.get(g)! * dy + (ctx.u[i][1] - 0.5) * dy * 0.5;
+		if (!side[i]) { res.anchor.set([(ctx.u[i][0] - 0.5) * 0.08, y, -3], i * 3); res.spread[i] = 0; return; } // older: tucked away behind
+		const len = cnt[g][side[i] > 0 ? 1 : 0] / most * W;
+		res.anchor.set([side[i] * (0.08 + ctx.u[i][0] * len), y, 0], i * 3);
+		res.spread[i] = dy * 0.06;
+	});
+	order.forEach((g, r) => {
+		const d = cnt[g][1] - cnt[g][0];
+		res.labels.push({ text: `${ctx.groups[g].name} ${d > 0 ? "+" : ""}${d}`, p: [-W - 0.35, y0 - r * dy, 0], kind: "axis" });
+	});
+	res.labels.push({ text: "90 days before", p: [-W / 2, y0 + dy * 0.9, 0], kind: "axis" }, { text: "last 90 days", p: [W / 2, y0 + dy * 0.9, 0], kind: "axis" });
+	const up = order[0];
+	if (up !== undefined) res.stat = `Growing most: ${ctx.groups[up].name}. Older notes are hidden.`;
+	return res;
+}
+
+// a bump chart: each month, areas ranked by notes written, so you see which one led when
+function ranks(ctx: Ctx): LayoutResult {
+	const res = result(ctx.entries.length, true);
+	const m0 = monthKey(ctx.tMin), M = Math.max(1, monthKey(ctx.tMax) - m0 + 1), G = ctx.groups.length;
+	const cnt = Array.from({ length: M }, () => new Array<number>(G).fill(0));
+	const col = ctx.entries.map(e => Math.min(M - 1, Math.max(0, monthKey(e.time) - m0)));
+	ctx.entries.forEach((_, i) => cnt[col[i]][ctx.gi[i]]++);
+	const rank = cnt.map(c => { const o = c.map((_, g) => g).sort((a, b) => c[b] - c[a]); const r = new Array<number>(G); o.forEach((g, k) => r[g] = k); return r; });
+	const W = 6, dx = W / M, x0 = -W / 2, dy = Math.min(0.36, 4.2 / G), y0 = (G - 1) * dy / 2;
+	ctx.entries.forEach((_, i) => {
+		const m = col[i];
+		res.anchor.set([x0 + (m + 0.5) * dx + (ctx.u[i][0] - 0.5) * dx * 0.5, y0 - rank[m][ctx.gi[i]] * dy, 0], i * 3);
+		res.spread[i] = Math.min(dx, dy) * 0.12;
+	});
+	const last = rank[M - 1];
+	ctx.groups.forEach((g, k) => res.labels.push({ text: `${last[k] + 1}. ${g.name}`, p: [x0 + W + 0.2, y0 - last[k] * dy, 0], kind: "axis" }));
+	const every = Math.max(1, Math.ceil(M / 12));
+	for (let c = 0; c < M; c += every) {
+		const mk = m0 + c;
+		res.labels.push({ text: `${MONTHS[mk % 12]} ${String(Math.floor(mk / 12)).slice(2)}`, p: [x0 + (c + 0.5) * dx, y0 - G * dy, 0], kind: "axis" });
+	}
+	res.stat = "Areas ranked by notes each month; the latest ranks are on the right.";
+	return res;
+}
+
 export const LAYOUTS: Record<string, (ctx: Ctx) => LayoutResult> = {
-	galaxy, spheres, clusters, shells, wheel, ribbon, lifelines, stream, waves, bars, blocks, radial, year, share, folders, calendar, clock,
+	galaxy, spheres, clusters, shells, wheel, ribbon, lifelines, stream, waves, bars, blocks, radial, year, share, folders, calendar, clock, chord, returns, balance, ranks,
 };

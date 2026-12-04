@@ -818,8 +818,8 @@ export class BrainView extends ItemView {
 		const brainL = this.anatomyLabels.filter(l => l.p[1] >= -0.6), bodyL = this.anatomyLabels.filter(l => l.p[1] < -0.6);
 		column(brainL.filter(l => l.p[0] < 0), -1.15, 0.17);
 		column(brainL.filter(l => l.p[0] >= 0), 1.15, 0.17);
-		column(bodyL.filter(l => l.p[0] >= 0), 1.25, 0.2);
-		column(bodyL.filter(l => l.p[0] < 0), -1.25, 0.2);
+		column(bodyL.filter(l => l.p[0] >= 0), 1.7, 0.2);
+		column(bodyL.filter(l => l.p[0] < 0), -1.7, 0.2);
 		this.pointRand = Float32Array.from(rand);
 
 		const n = owner.length;
@@ -1317,7 +1317,7 @@ export class BrainView extends ItemView {
 			const fm = this.plugin.settings.framing;
 			if (fm === "brain") { mn = [-1, -0.7, -1]; mx = [1, 0.9, 1]; }
 			else if (fm === "upper") { mn = [-1.1, -2.1, -1]; mx = [1.1, 0.9, 1]; }
-			else { mn = [-1.3, -4.8, -1]; mx = [1.3, 0.9, 1]; }
+			else { mn = [-1.5, -4.85, -1]; mx = [1.5, 0.9, 1]; }
 		}
 		this.targetCenter.set((mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2 + (flat ? (mx[1] - mn[1]) * 0.04 : 0), flat ? 0 : (mn[2] + mx[2]) / 2);
 		const halfH = (mx[1] - mn[1]) / 2, halfW = (mx[0] - mn[0]) / 2;

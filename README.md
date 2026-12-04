@@ -13,7 +13,7 @@ A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen
 ## What's new in this fork
 
 - **Areas of your life.** Notes are grouped by area instead of folder, from rules you write ("text in the path => Area"). Each area has its own colour and goes in the **brain**, the **spine** or the **body**, or is spread through the whole body (**fill**). Areas are listed in a side panel with counts; click one to highlight it.
-- **A skeleton of light.** A dense spinal cord rises into the brain. Twelve ribs curve round from the chest vertebrae to the breastbone, with collarbones, shoulder blades and upper arms, all drawn as dotted light even with links off. Below the ribs, roots leave the lower spine on both sides, droop and split into long thin tips, with a horse's tail of nerves (the cauda equina) hanging below the cord.
+- **A skeleton of light.** A dense spinal cord rises into the brain. Twelve ribs curve round from the chest vertebrae to a breastbone plate, the lower ones joined to it by cartilage, with collarbones, shoulder blades, arms and hands, a pelvis and thigh bones, all drawn as dotted light even with links off. Below the ribs, roots leave the lower spine on both sides, droop and split into long thin tips, with a horse's tail of nerves (the cauda equina) hanging below the cord.
 - **Body areas on the bones.** Each body area gets whole levels from the top down: ribs first, then the roots below. A note's paragraphs line up along its rib or nerve, and its links run back along the rib to its vertebra.
 - **A minimap.** A small front-on map of the whole body sits under the areas list, in area colours; pick an area and the rest dims.
 - **It grows.** When the view opens, the body builds itself from the spine outward and the brain fills in last.
@@ -34,6 +34,7 @@ A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen
 - **Links are the nervous system.** One *Links* switch: in the body your links are nerves; in other forms, straight lines. Hover a note to light up all of its nerves.
 - **Arrangement.** Slide between the body and any other form (*Blend into*), with every dot travelling between its two places.
 - **Colour modes.** Areas, Spectrum or Quiet; a body glow colour; counts on labels on or off; a starfield behind it all.
+- **Answers.** **Chord** (areas as arcs round a ring; turn on Links and they cross it as chords), **Returns** (a row per area, most-returned-to first, with how many weeks you came back), **Balance** (the last 90 days against the 90 before, per area) and **Ranks** (each area's rank month by month).
 - **Four more forms.** **Blocks** (a row per area, similar notes in blocks), **Radial** (a spoke per area, newer further out), **Year** (the last 12 months around a ring) and **Share** (where most of your thinking goes, with percentages).
 - **Brain scan extras.** Where most of your thinking goes, and a sparkline of the last 60 days.
 - **Two new forms.** **Waves**: one smooth wave per area over time. **Bars**: notes per month, stacked by area.
