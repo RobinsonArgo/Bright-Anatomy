@@ -1,7 +1,4 @@
-import { App, TFile, requestUrl, getAllTags } from "obsidian";
-import * as fs from "fs";
-import * as os from "os";
-import * as path from "path";
+import { App, Platform, TFile, requestUrl, getAllTags } from "obsidian";
 import { UMAP } from "umap-js";
 import { rng } from "./shape";
 
@@ -231,8 +228,17 @@ interface ChatLine {
 	timestamp?: string;
 	message?: { content?: string | { type?: string; text?: string }[] };
 }
+/** Node's file tools exist only in the desktop app. Chats live on the computer, so a phone shows none. */
+function node() {
+	if (!Platform.isDesktopApp) return null;
+	const req = (window as unknown as { require: (m: string) => unknown }).require;
+	return { fs: req("fs") as typeof import("fs"), os: req("os") as typeof import("os"), path: req("path") as typeof import("path") };
+}
 const chatCache = new Map<string, { mtime: number; size: number; entry: Entry | null }>();
 export function collectChats(): Entry[] {
+	const n = node();
+	if (!n) return [];
+	const { fs, os, path } = n;
 	const root = path.join(os.homedir(), ".claude", "projects");
 	const out = collectCodex();
 	if (!fs.existsSync(root)) return out;
@@ -244,7 +250,7 @@ export function collectChats(): Entry[] {
 		const projName = proj.replace(/^-Users-[^-]+-?/, "").replace(/^Documents-/, "") || "home";
 		for (const n of names) {
 			const fp = path.join(dir, n);
-			let st: fs.Stats;
+			let st: import("fs").Stats;
 			try { st = fs.statSync(fp); } catch { continue; }
 			const hit = chatCache.get(fp);
 			if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) { if (hit.entry) out.push(hit.entry); continue; }
@@ -297,7 +303,10 @@ interface CodexLine {
 	payload?: { type?: string; role?: string; id?: string; content?: { type?: string; text?: string }[] };
 }
 function jsonlFiles(dir: string, out: string[] = []): string[] {
-	let items: fs.Dirent[] = [];
+	const n = node();
+	if (!n) return out;
+	const { fs, path } = n;
+	let items: import("fs").Dirent[] = [];
 	try { items = fs.readdirSync(dir, { withFileTypes: true }); } catch { return out; }
 	for (const d of items) {
 		const p = path.join(dir, d.name);
@@ -307,10 +316,13 @@ function jsonlFiles(dir: string, out: string[] = []): string[] {
 	return out;
 }
 export function collectCodex(): Entry[] {
+	const n = node();
+	if (!n) return [];
+	const { fs, os, path } = n;
 	const home = path.join(os.homedir(), ".codex");
 	const out: Entry[] = [];
 	for (const fp of jsonlFiles(path.join(home, "sessions")).concat(jsonlFiles(path.join(home, "archived_sessions")))) {
-		let st: fs.Stats;
+		let st: import("fs").Stats;
 		try { st = fs.statSync(fp); } catch { continue; }
 		const hit = chatCache.get(fp);
 		if (hit && hit.mtime === st.mtimeMs && hit.size === st.size) { if (hit.entry) out.push(hit.entry); continue; }

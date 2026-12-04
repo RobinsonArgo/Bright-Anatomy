@@ -8,7 +8,7 @@ Every note is a bright dot, and every paragraph inside it is a smaller dot next 
 
 Part of the [Argo-Link](https://github.com/RobinsonArgo/Argo-Link) family: Argo-Link installs it, and its default areas fit an Argo-Link vault out of the box. It works in any vault.
 
-A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen (MIT). Desktop only.
+A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen (MIT). Works on desktop and mobile; your Claude and Codex chats show only on the computer that has them.
 
 ## What's new in this fork
 
