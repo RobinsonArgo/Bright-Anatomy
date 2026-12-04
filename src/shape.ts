@@ -64,7 +64,10 @@ const cerebellum: Region = {
 export function spinePoint(t: number): Vec3 {
 	// t=0 top of brainstem, t=1 bottom of spine
 	const y = -0.15 - t * 3.4;
-	const z = -0.25 - 0.12 * Math.sin(t * Math.PI * 1.6) + 0.05 * t;
+	// a natural S seen from the side: the neck curves forward, the upper back curves back,
+	// the lower back curves forward again, and the sacrum tips back at the bottom
+	const bump = (c: number, w: number) => Math.exp(-(((t - c) / w) ** 2));
+	const z = -0.25 + 0.07 * bump(0.08, 0.07) - 0.22 * bump(0.42, 0.17) + 0.17 * bump(0.8, 0.09) - 0.1 * bump(1.02, 0.05);
 	return [0, y, z];
 }
 
@@ -351,36 +354,33 @@ const branches: Region = {
 
 // the ribcage: 12 ribs hanging off the chest vertebrae, curving round to the breastbone
 export const RIBS = 12;
+// the cage hangs high, right under the brain (a short neck), and is tall: the 12 ribs are spread evenly from just
+// below the brainstem down to the lower back
+export function ribT(i: number) { return 0.21 + i / (RIBS - 1) * 0.555; }
 export function ribPoint(i: number, s: number, side: number): Vec3 {
 	// i: rib 0 (top) to 11; s: 0 at the spine, 1 at the front
-	const t = vertT(7 + i);
-	const c = spinePoint(t);
+	const c = spinePoint(ribT(i));
 	const f = (i + 1) / (RIBS + 1);
-	const W = 0.4 + 0.62 * Math.sin(Math.PI * Math.min(1, f * 1.1));
-	const D = 0.3 + 0.24 * Math.sin(Math.PI * f);
-	const reach = i < 7 ? 1 : 1 - (i - 6) * 0.13; // the lower ribs stop short of the breastbone
+	// a lantern: narrow at the top, widest about two thirds of the way down, curving back in at the bottom
+	const bulge = Math.exp(-(((f - 0.65) / 0.45) ** 2));
+	const W = 0.36 + 0.7 * bulge;
+	const D = 0.26 + 0.3 * bulge;
+	// the lower ribs stop short of the breastbone; the last two are short floating ribs
+	const reach = i < 7 ? 1 : i < 10 ? 1 - (i - 6) * 0.11 : i === 10 ? 0.42 : 0.3;
 	const ph = s * Math.PI * reach;
-	return [side * W * Math.sin(ph), c[1] - 0.3 * Math.sin(ph / 2) * (0.5 + f), c[2] + D - D * Math.cos(ph)];
+	// each rib leaves the spine a little up and back, then sweeps down and forward, so the front sits
+	// well below where it meets the spine; the lower ribs slope more steeply
+	const rise = 0.06 * Math.sin(Math.min(ph, Math.PI / 2) * 2);
+	const drop = 0.34 * Math.sin(ph / 2) ** 1.4 * (0.45 + 1.1 * f);
+	const back = 0.07 * Math.sin(Math.min(ph, Math.PI / 1.6) * 1.6);
+	return [side * W * Math.sin(ph), c[1] + rise - drop, c[2] + D - D * Math.cos(ph) - back];
 }
-// the shoulder girdle: collarbones from the top of the breastbone out to the shoulders, a shoulder blade behind,
-// and the top of the upper arm hanging from the shoulder; s runs along each bone
-export function shoulderPoint(part: number, s: number, side: number): Vec3 {
-	const top = ribPoint(0, 1, 1), sh: Vec3 = [side * 1.0, top[1] + 0.2, top[2] - 0.32];
-	if (part === 0) return [side * s * 1.0, top[1] + 0.1 + 0.1 * s, top[2] - 0.32 * s]; // collarbone
-	if (part === 1) {
-		// shoulder blade: a curved plate on the back of the ribs, narrowing to a point at the bottom
-		const v = s, w = 0.32 * (1 - v) * Math.sin(Math.PI * Math.min(1, 0.2 + v));
-		return [side * (0.62 - 0.12 * v + (((s * 7919) % 1) - 0.5) * w), sh[1] - 0.05 - 0.7 * v, sh[2] - 0.12 - 0.08 * Math.sin(Math.PI * v)];
-	}
-	// upper arm: out from the shoulder and curving down beside the ribs to the elbow
-	const el: Vec3 = [sh[0] + side * 0.15, sh[1] - 0.87, sh[2] + 0.06];
-	if (part === 2) return [sh[0] + side * (0.1 * Math.sin(Math.PI * 0.5 * s) + 0.05), sh[1] - 0.12 - 0.75 * s, sh[2] + 0.06 * s];
-	// forearm: two bones side by side from the elbow down to the wrist
-	const wr: Vec3 = [el[0] + side * 0.06, el[1] - 0.72, el[2] + 0.12];
-	if (part === 3 || part === 4) { const o = part === 3 ? -0.025 : 0.025; return [el[0] + (wr[0] - el[0]) * s + o, el[1] + (wr[1] - el[1]) * s, el[2] + (wr[2] - el[2]) * s + o]; }
-	// hand: five fingers fanning down from the wrist (s picks the finger and the spot along it)
-	const f = Math.min(4, Math.floor(s * 5)), q = s * 5 - f, a = (f - 2) * 0.12;
-	return [wr[0] + side * Math.sin(a) * 0.3 * q, wr[1] - 0.05 - Math.cos(a) * 0.3 * q, wr[2] + (f - 2) * 0.03 * q];
+// a shoulder blade on each side: a curved plate on the back of the top ribs, narrowing to a point at the bottom
+// (no arms or collarbones, so the body stays a clean trunk); s runs down the blade
+export function bladePoint(s: number, side: number): Vec3 {
+	const top = ribPoint(0, 1, 1), back = spinePoint(ribT(0)), y = back[1] + 0.03, z = top[2] - 0.42;
+	const w = 0.32 * (1 - s) * Math.sin(Math.PI * Math.min(1, 0.2 + s));
+	return [side * (0.62 - 0.12 * s + (((s * 7919) % 1) - 0.5) * w), y - 0.7 * s, z - 0.08 * Math.sin(Math.PI * s)];
 }
 // the breastbone as a plate: a wide handle at the top, a long body, and a small tip; u runs across it, s down it
 export function sternumPoint(s: number, u: number): Vec3 {
@@ -393,15 +393,13 @@ export function cartilagePoint(i: number, s: number, side: number): Vec3 {
 	const a = ribPoint(i, 1, side), b = sternumPoint(0.9, 0.5);
 	return [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * Math.pow(s, 0.6), a[2] + (b[2] - a[2]) * s];
 }
-// the pelvis at the foot of the spine: the sacrum, the two hip wings, the ring that runs round to the front,
-// and the thigh bones hanging from the hip sockets
-export function pelvisPoint(part: number, s: number, side: number): Vec3 {
+// the pelvis at the foot of the spine: the sacrum, the two hip wings and the ring that runs round to the front
+export function pelvisPoint(part: 0 | 1 | 2 | 3, s: number, side: number): Vec3 {
 	const c = spinePoint(0.95), sock: Vec3 = [side * 0.5, c[1] - 0.32, c[2] + 0.28];
 	if (part === 0) { const w = 0.16 * (1 - s); return [side * w * Math.sin(s * 9) * 0.6 + side * w * 0.4, c[1] - 0.45 * s, c[2] - 0.03 + 0.08 * s]; } // sacrum and tailbone
 	if (part === 1) { const a = s * Math.PI; return [side * (0.14 + 0.58 * Math.sin(a * 0.5)), c[1] + 0.3 * Math.sin(a) - 0.05 - 0.27 * s, c[2] + 0.05 + 0.3 * s * s]; } // hip wing rim
 	if (part === 2) { const a = s * Math.PI; return [side * (0.12 + 0.36 * Math.sin(a)), c[1] - 0.2 - 0.1 * s, c[2] + 0.04 + 0.46 * (1 - Math.cos(a)) / 2]; } // the ring round to the front
-	if (part === 3) return [sock[0] * (1 - s * 0.85), sock[1] - 0.12 * Math.sin(s * Math.PI) - 0.08 * s, sock[2] + 0.2 * s]; // the lower arch to the front
-	return [sock[0] - side * 0.1 * s, sock[1] - 1.05 * s, sock[2] - 0.02 * s]; // thigh bone
+	return [sock[0] * (1 - s * 0.85), sock[1] - 0.12 * Math.sin(s * Math.PI) - 0.08 * s, sock[2] + 0.2 * s]; // the lower arch to the front
 }
 // every body area gets levels from the top down: first the 12 ribs, then the roots below them
 export const BODY_LEVELS = RIBS + ROOTS;
@@ -451,17 +449,13 @@ export function bodyPoints(count: number, seed = 11): Float32Array {
 		let p: Vec3;
 		const k = r();
 		const sd = r() < 0.5 ? -1 : 1, b1 = (n: number) => Math.min(1, Math.max(0, bead(r(), n)));
-		if (k < 0.18) p = j(ribPoint(Math.floor(r() * RIBS), b1(34), sd), 0.009);
-		else if (k < 0.2) p = j(cartilagePoint(7 + Math.floor(r() * 3), b1(10), sd), 0.007);
-		else if (k < 0.245) p = j(sternumPoint(b1(22), r()), 0.006); // the breastbone plate
-		else if (k < 0.33) {
-			// collarbones, shoulder blades, upper arms, both forearm bones and the hands
-			const part = [0, 1, 2, 2, 3, 4, 5][Math.floor(r() * 7)];
-			p = j(shoulderPoint(part, part === 1 || part === 5 ? r() : b1(24), sd), part === 1 ? 0.02 : 0.008);
-		} else if (k < 0.39) { const part = [0, 1, 1, 2, 3][Math.floor(r() * 5)]; p = j(pelvisPoint(part, part === 0 ? r() : b1(26), sd), part === 0 ? 0.015 : 0.009); }
-		else if (k < 0.42) p = j(pelvisPoint(4, b1(26), sd), 0.009);
-		else if (k < 0.55) p = vertebraPoint(Math.floor(r() * VERTEBRAE), r);
-		else if (k < 0.69) p = cordPoint(r(), r); // from inside the brain all the way down, so the cord joins the brain
+		if (k < 0.24) p = j(ribPoint(Math.floor(r() * RIBS), b1(34), sd), 0.009);
+		else if (k < 0.26) p = j(cartilagePoint(7 + Math.floor(r() * 3), b1(10), sd), 0.007);
+		else if (k < 0.305) p = j(sternumPoint(b1(22), r()), 0.006); // the breastbone plate
+		else if (k < 0.33) p = j(bladePoint(r(), sd), 0.02); // the shoulder blades
+		else if (k < 0.39) { const part = ([0, 1, 1, 2, 3] as const)[Math.floor(r() * 5)]; p = j(pelvisPoint(part, part === 0 ? r() : b1(26), sd), part === 0 ? 0.015 : 0.009); }
+		else if (k < 0.58) p = vertebraPoint(Math.floor(r() * VERTEBRAE), r);
+		else if (k < 0.7) p = cordPoint(r(), r); // from inside the brain all the way down, so the cord joins the brain
 		else {
 			// a spot on the roots picked by length, thin and frayed toward the tips
 			let at = r() * TREE_LEN, n = 0;

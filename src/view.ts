@@ -1,13 +1,14 @@
-import { ItemView, Keymap, Notice, WorkspaceLeaf, TFile } from "obsidian";
+import { ItemView, Keymap, Notice, Platform, WorkspaceLeaf, TFile } from "obsidian";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 import type BrainiacPlugin from "./main";
-import { FORMS, LAYOUTS, Ctx, Label } from "./layouts";
-import { Entry, collectNotes, collectChats, tfidfVectors, ollamaVectors, layout, parseAreas } from "./data";
-import { regionByName, outlinePoints, bodyPoints, rng, Vec3, Region, cortexPool, Snapper, partitionPool, TREE, nervePoint, nerveBack, rootT, ribPoint, bodySite, BODY_LEVELS, cordPoint, VERTEBRAE, BACKBONE, vertebraCenter, vertebraPoint, vertT, spinePoint, BRIDGE, bridgeCenter, bridgePoint } from "./shape";
+import { FORMS, LAYOUTS, Ctx, Label, AXES, Axis } from "./layouts";
+import { demoEntries, DEMO_AREAS } from "./demo";
+import { Entry, BrainSettings, collectNotes, collectChats, tfidfVectors, ollamaVectors, layout, parseAreas } from "./data";
+import { regionByName, outlinePoints, bodyPoints, rng, Vec3, Region, cortexPool, Snapper, partitionPool, TREE, nervePoint, nerveBack, rootT, ribPoint, ribT, bodySite, BODY_LEVELS, cordPoint, VERTEBRAE, BACKBONE, vertebraCenter, vertebraPoint, vertT, spinePoint, BRIDGE, bridgeCenter, bridgePoint } from "./shape";
 
 export const VIEW_TYPE = "bright-anatomy-view";
 
@@ -33,69 +34,93 @@ const PALETTES: Record<string, string[]> = {
 const EXTRA_REGIONS = ["cerebellum", "brainstem"];
 
 const VERT = `
-uniform float uMix, uTime, uSize, uPix, uFocus, uGrow;
+uniform float uMix, uTime, uSize, uPix, uFocus, uGrow, uRecord, uDist;
 attribute vec3 posA, posB, color;
+attribute float prim;
 // growth from the spine outward: how far a point is from the brainstem and spinal cord, so the body builds
 // itself from the spine out and the brain fills in last, as uGrow runs from 0 to 1 when the view opens
 float growAt(vec3 q) { return length(vec3(q.x, max(q.y + 0.15, 0.0) * 1.2, q.z + 0.25)) / 1.7; }
 attribute float birth, size, sel;
-varying vec3 vC; varying float vA;
+varying vec3 vC; varying float vA; varying float vR; varying float vK;
 void main() {
+	vR = 1.0 - prim;
 	vec3 p = mix(posA, posB, uMix);
 	float age = uTime - birth;
 	vA = age < 0.0 ? 0.0 : smoothstep(0.0, 0.015, age);
 	vA *= mix(1.0, 0.08 + 0.92 * sel, uFocus);
+	vA *= max(prim, uRecord); // Record off: only the notes, no paragraph dust
 	vA *= mix(smoothstep(uGrow + 0.06, uGrow - 0.02, growAt(posA)), 1.0, uMix);
 	vC = color * (1.0 + 2.0 * exp(-age * 80.0));
 	vec4 mv = modelViewMatrix * vec4(p, 1.0);
 	gl_Position = projectionMatrix * mv;
-	gl_PointSize = vA <= 0.0 ? 0.0 : uSize * size * uPix * (1.0 + sel * uFocus * 0.5) / -mv.z;
+	float ps = uSize * size * uPix * (1.0 + sel * uFocus * 0.5) / -mv.z;
+	// the record (paragraphs, chat messages) stays fine dust: small and capped, so thousands of messages on
+	// the brainstem and spine add up to a glow instead of saturating to a white blob
+	ps = mix(min(ps, 24.0 * uPix), min(ps * 0.6, 6.0 * uPix), vR);
+	// depth cue: dots behind the middle of the body are dimmer, so seen edge-on the far ribs and the spine
+	// don't pile onto the near ones and read as one bright column
+	vA *= clamp(1.0 - (-mv.z - uDist) * 0.55, 0.35, 1.0);
+	// a dot drawn bigger spreads its light thinner, so raising Point size never floods the view with white
+	vK = clamp(9.0 * uPix / max(ps, 1.0), 0.18, 1.0);
+	gl_PointSize = vA <= 0.0 ? 0.0 : ps;
 }`;
 const FRAG = `
-varying vec3 vC; varying float vA;
+varying vec3 vC; varying float vA; varying float vR; varying float vK;
 void main() {
 	float d = length(gl_PointCoord - 0.5);
-	float a = exp(-d * d * 18.0) * vA;
+	float a = exp(-d * d * 18.0) * vA * mix(1.0, 0.4, vR) * vK;
 	if (a < 0.004) discard;
 	gl_FragColor = vec4(vC * a, a);
 }`;
+// catch-all groups that Hide unsorted leaves out
+const UNSORTED = new Set(["Other", "Unsorted", "No tag", "No type", "No project", "No hub", "(vault root)", "Inbox"]);
+
+// one-hue colour modes: the hue and saturation of the notes, and the matching body glow
+const MONO = { green: { h: 0.37, s: 0.62, body: "#86e8a0" }, lilac: { h: 0.75, s: 0.5, body: "#c3b2ff" } };
+
 // neurons firing: soft flashes on notes and sparks running along the nerves
 const FIRE_VERT = `
 attribute float aLife; attribute vec3 aColor;
-uniform float uPix, uSize;
+uniform float uPix, uSize, uGain;
 varying float vLife; varying vec3 vC;
 void main() {
 	vLife = aLife; vC = aColor;
 	vec4 mv = modelViewMatrix * vec4(position, 1.0);
 	gl_Position = projectionMatrix * mv;
-	gl_PointSize = aLife <= 0.0 ? 0.0 : uSize * (0.35 + aLife) * uPix / -mv.z;
+	gl_PointSize = aLife <= 0.0 || uGain <= 0.0 ? 0.0 : uSize * sqrt(uGain) * (0.35 + aLife) * uPix / -mv.z;
 }`;
 const FIRE_FRAG = `
+uniform float uGain;
 varying float vLife; varying vec3 vC;
 void main() {
 	float d = length(gl_PointCoord - 0.5);
-	float a = exp(-d * d * 14.0) * vLife;
+	float a = min(1.0, exp(-d * d * 14.0) * vLife * uGain);
 	if (a < 0.01) discard;
 	vec3 c = mix(vC, vec3(1.0, 0.97, 0.9), 0.55 * vLife);
 	gl_FragColor = vec4(c * a, a);
 }`;
 
 const DUST_VERT = `
-uniform float uMix, uPix, uSize, uGrow;
+uniform float uMix, uPix, uSize, uGrow, uDist;
 // growth from the spine outward: how far a point is from the brainstem and spinal cord, so the body builds
 // itself from the spine out and the brain fills in last, as uGrow runs from 0 to 1 when the view opens
 float growAt(vec3 q) { return length(vec3(q.x, max(q.y + 0.15, 0.0) * 1.2, q.z + 0.25)) / 1.7; }
+varying float vK;
 void main() {
 	vec4 mv = modelViewMatrix * vec4(position, 1.0);
 	gl_Position = projectionMatrix * mv;
-	// never smaller than about a pixel and a half, so the shape still reads with small dots and links off
-	gl_PointSize = (1.0 - uMix) * max(1.6 * uPix, 6.0 * uSize * uPix / -mv.z) * step(growAt(position), uGrow + 0.04);
+	// never smaller than about a pixel and a half, so the shape still reads with small dots and links off;
+	// capped, and a bigger speck is fainter, so the dense spine and neck stay dust instead of a white column
+	float ps = min(5.0 * uPix, max(1.6 * uPix, 6.0 * uSize * uPix / -mv.z));
+	vK = clamp(2.5 * uPix / ps, 0.3, 1.0) * clamp(1.0 - (-mv.z - uDist) * 0.55, 0.35, 1.0);
+	gl_PointSize = (1.0 - uMix) * ps * step(growAt(position), uGrow + 0.04);
 }`;
 const DUST_FRAG = `
 uniform float uMix, uAlpha; uniform vec3 uColor;
+varying float vK;
 void main() {
 	float d = length(gl_PointCoord - 0.5);
-	float a = exp(-d * d * 18.0) * uAlpha * (1.0 - uMix);
+	float a = exp(-d * d * 18.0) * uAlpha * (1.0 - uMix) * vK;
 	if (a < 0.003) discard;
 	gl_FragColor = vec4(uColor * a, a);
 }`;
@@ -201,7 +226,25 @@ export class BrainView extends ItemView {
 	private flat = false;
 	private aimFront = false;
 	private dustAmt = 1;
-	private minimap?: HTMLCanvasElement;
+	private navList!: HTMLElement;
+	private leaders?: HTMLCanvasElement;
+	private layoutSel?: HTMLSelectElement;
+	private demoLink?: HTMLElement;
+	private tableFilter?: HTMLSelectElement;
+	private colorSel?: HTMLSelectElement;
+	private livingNote?: HTMLElement;
+	private glyph?: HTMLCanvasElement;
+	private glyphPts: { p: Vec3; c: string }[] = [];
+	private glyphEdges: [number, number][] = [];
+	private rings?: HTMLElement;
+	private spark?: HTMLCanvasElement;
+	private caption!: HTMLElement;
+	private legendAll = false;
+	private legendOpen = new Set<string>();
+	private tour: number[] = [];
+	private frameNo = 0;
+	private degE: number[] = []; // links per entry, both ways, counted inside what is shown
+	private loadEl?: HTMLElement;
 	private grow = 0; // 0 when the body is rebuilt, then rises to 1: it grows out from the spine
 	private trail?: THREE.Line;
 	private statEl!: HTMLElement;
@@ -224,24 +267,26 @@ export class BrainView extends ItemView {
 		root.addClass("mb-root");
 		this.host = root.createDiv("mb-canvas");
 		this.labelLayer = root.createDiv("mb-labels");
+		this.leaders = this.labelLayer.createEl("canvas", { cls: "mb-leaders" });
 		this.tip = root.createDiv("mb-tip");
 		this.bigMonth = root.createDiv("mb-bigmonth");
 
-		const top = root.createDiv("mb-top");
-		this.searchEl = top.createEl("input", { type: "search", placeholder: "Search your brain…", cls: "mb-search" });
-		this.searchEl.addEventListener("input", () => { this.focusGroup = null; this.focusMonth = null; this.renderLegend(); this.drawTrail(); this.renderHub(); this.applyFocus(); });
-		this.statusEl = top.createDiv("mb-status");
-		this.statEl = top.createDiv("mb-stat");
-		const btnRow = top.createDiv("mb-top-btns");
-		this.scanBtn = btnRow.createEl("button", { text: "Brain scan", cls: "mb-tl-btn" });
-		this.scanBtn.onclick = () => {
-			const st = this.plugin.settings;
-			st.showScan = !st.showScan; void this.plugin.saveSettings();
-			if (st.showScan) this.menuPanel?.removeClass("is-open");
-			this.renderScan();
-		};
-		const tlBtn = btnRow.createEl("button", { text: "When you wrote", cls: "mb-tl-btn" });
-		tlBtn.onclick = () => { this.tlPanel.toggleClass("is-open", !this.tlPanel.hasClass("is-open")); this.renderTimeline(); };
+		// the left sidebar, top to bottom: wordmark, "Ask or search", the views, a spinning mini-brain, the legend,
+		// recent changes and the tags/review rings; it scrolls its legend rather than overlap
+		const col = root.createDiv("mb-leftcol");
+		const nav = col.createDiv("mb-nav");
+		nav.createDiv({ text: "bright anatomy", cls: "mb-wordmark" });
+		this.searchEl = nav.createEl("input", { type: "search", placeholder: "Ask or search   ⌘K", cls: "mb-search" });
+		this.searchEl.addEventListener("input", () => { this.focusGroup = null; this.focusMonth = null; this.renderLegend(); this.drawTrail(); this.renderHub(); this.applyFocus(); this.renderNav(); });
+		this.statusEl = nav.createDiv("mb-status");
+		this.statEl = nav.createDiv("mb-stat");
+		this.navList = nav.createDiv("mb-navlist");
+		this.glyph = col.createEl("canvas", { cls: "mb-glyph" });
+		this.legend = col.createDiv("mb-areas");
+		this.activity = col.createDiv("mb-activity");
+		this.rings = col.createDiv("mb-rings");
+		this.spark = root.createEl("canvas", { cls: "mb-spark-corner" });
+		this.caption = root.createDiv("mb-caption");
 		this.tlPanel = root.createDiv("mb-side mb-side-wrote");
 		this.hubPanel = root.createDiv("mb-side mb-side-right");
 
@@ -258,18 +303,18 @@ export class BrainView extends ItemView {
 		this.slider.min = "0"; this.slider.max = "1000"; this.slider.value = "1000";
 		this.slider.oninput = () => { this.playing = false; this.playBtn.setText("▶"); this.setTime(+this.slider.value / 1000); };
 		this.dateEl = tl.createDiv("mb-date");
-		// the left column: areas on top (scrolls if long), then the minimap, then recent changes, never overlapping
-		const col = root.createDiv("mb-leftcol");
-		this.legend = col.createDiv("mb-areas");
-		this.minimap = col.createEl("canvas", { cls: "mb-minimap" });
-		this.activity = col.createDiv("mb-activity");
 		this.scan = root.createDiv("mb-scan");
+		// a thin bar at the top while the body grows: "Loading your record… 42%"
+		this.loadEl = root.createDiv("mb-loading");
+		this.loadEl.createDiv({ cls: "mb-loading-text" });
+		this.loadEl.createDiv("mb-loading-bar").createDiv("mb-loading-fill");
 
 		this.initThree();
 		this.applyTheme();
 		this.registerEvent(this.app.vault.on("create", () => this.markDirty()));
 		// "/" jumps to search; 1–9 switch forms
 		this.registerDomEvent(this.containerEl, "keydown", (ev: KeyboardEvent) => {
+			if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") { ev.preventDefault(); this.searchEl.focus(); return; }
 			const tag = (ev.target as HTMLElement).tagName;
 			if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || ev.metaKey || ev.ctrlKey || ev.altKey) return;
 			if (ev.key === "/") { ev.preventDefault(); this.searchEl.focus(); return; }
@@ -297,62 +342,129 @@ export class BrainView extends ItemView {
 	// ---------- ui ----------
 	private buildPanel(root: HTMLElement) {
 		const s = this.plugin.settings;
-		const toggle = root.createEl("button", { text: "☰", cls: "mb-panel-toggle" });
+		const toggle = root.createEl("button", { text: "⚙", cls: "mb-panel-toggle" });
+		toggle.setAttr("aria-label", "View");
 		const panel = root.createDiv("mb-panel");
 		this.menuPanel = panel;
 		toggle.onclick = () => {
 			panel.toggleClass("is-open", !panel.hasClass("is-open"));
-			if (panel.hasClass("is-open") && this.plugin.settings.showScan) { this.plugin.settings.showScan = false; void this.plugin.saveSettings(); this.renderScan(); }
+			if (panel.hasClass("is-open")) this.hubPanel.removeClass("is-open");
+			if (panel.hasClass("is-open") && this.plugin.settings.showScan) { this.plugin.settings.showScan = false; void this.plugin.saveSettings(); this.renderScan(); this.renderNav(); }
 		};
+		const ph = panel.createDiv("mb-panel-head");
+		ph.createSpan({ text: "VIEW", cls: "mb-sec" });
+		ph.createEl("button", { text: "×", cls: "mb-hub-close" }).onclick = () => panel.removeClass("is-open");
 
-		const section = (t: string) => panel.createDiv({ text: t, cls: "mb-sec" });
-		const row = (label: string) => { const r = panel.createDiv("mb-row"); r.createSpan({ text: label }); return r; };
+		let into: HTMLElement = panel;
+		const section = (t: string) => into.createDiv({ text: t, cls: "mb-sec" });
+		const row = (label: string) => { const r = into.createDiv("mb-row"); r.createSpan({ text: label }); return r; };
 		const check = (label: string, get: () => boolean, set: (v: boolean) => void) => {
 			const r = row(label);
 			const c = r.createEl("input", { type: "checkbox" });
 			c.checked = get();
 			c.onchange = () => { set(c.checked); void this.plugin.saveSettings(); };
+			return c;
 		};
 		const range = (label: string, min: number, max: number, step: number, get: () => number, set: (v: number) => void) => {
 			const r = row(label);
 			const c = r.createEl("input", { type: "range" });
 			c.min = String(min); c.max = String(max); c.step = String(step); c.value = String(get());
 			c.oninput = () => { set(+c.value); void this.plugin.saveSettings(); };
+			return c;
 		};
+		const select = (label: string, opts: [string, string][], get: () => string, set: (v: string) => void) => {
+			const sel = row(label).createEl("select");
+			for (const [t, v] of opts) sel.createEl("option", { text: t, value: v });
+			sel.value = get();
+			sel.onchange = () => { set(sel.value); void this.plugin.saveSettings(); };
+			return sel;
+		};
+		const pick = (f: string) => { s.layout = f; s.tableOn = false; void this.plugin.saveSettings(); this.applyForm(f); tb.checked = false; tableBox.toggleClass("is-hidden", true); this.renderNav(); };
 
 		section("FORM");
-		const grid = panel.createDiv("mb-forms");
-		for (const f of FORMS) {
+		// Anatomy ↔ Layout: slide to morph the body into the chosen layout and back
+		const ar = into.createDiv("mb-row mb-arr");
+		ar.createSpan({ text: "Anatomy" });
+		const arr = ar.createEl("input", { type: "range" });
+		arr.min = "0"; arr.max = "1"; arr.step = "0.01"; arr.value = "0";
+		arr.oninput = () => this.blend(+arr.value);
+		ar.createSpan({ text: "Layout" });
+		select("Layout", FORMS.filter(f => f.id !== "anatomy").map(f => [f.name, f.id]), () => s.blendForm, v => { s.blendForm = v; this.blendReady = false; if (+arr.value > 0) this.blend(+arr.value); });
+		select("Order", [["Oldest first", "old"], ["Newest first", "new"], ["Biggest first", "big"]], () => s.biggestFirst ? "big" : s.newestFirst ? "new" : "old",
+			v => { s.biggestFirst = v === "big"; s.newestFirst = v === "new"; this.applyBirths(); });
+		const tb = check("Table builder", () => s.tableOn, v => { s.tableOn = v; tableBox.toggleClass("is-hidden", !v); if (v) this.applyForm("table"); else this.applyForm(s.layout); });
+		// the table builder: two properties on the axes, a third as a filter, drawn in one of six forms
+		const tableBox = into.createDiv("mb-table-box" + (s.tableOn ? "" : " is-hidden"));
+		{
+			const keep = into; into = tableBox;
+			const redraw = () => { if (s.tableOn) { this.form = ""; this.applyForm("table"); } };
+			select("Across", AXES.map(([v, t]) => [t, v]), () => s.table.across, v => { s.table.across = v as Axis; redraw(); });
+			select("Down", AXES.map(([v, t]) => [t, v]), () => s.table.down, v => { s.table.down = v as Axis; redraw(); });
+			this.tableFilter = select("Only", [["Everything", ""]], () => s.table.filter, v => { s.table.filter = v; redraw(); });
+			const forms = into.createDiv("mb-forms");
+			for (const f of ["grid", "bubbles", "bars", "heat", "ribbon", "waves"] as const) {
+				const b = forms.createEl("button", { text: f[0].toUpperCase() + f.slice(1), cls: "mb-seg" + (s.table.form === f ? " is-on" : "") });
+				b.onclick = () => { s.table.form = f; void this.plugin.saveSettings(); forms.findAll(".mb-seg").forEach(x => x.toggleClass("is-on", x === b)); redraw(); };
+			}
+			range("Smoothing", 0, 8, 1, () => s.table.smooth, v => { s.table.smooth = v; redraw(); });
+			into = keep;
+		}
+		section("SHAPES");
+		const grid = into.createDiv("mb-forms");
+		for (const f of FORMS.filter(f => !f.answer)) {
 			const btn = grid.createEl("button", { text: f.name, cls: "mb-seg" });
 			btn.setAttr("title", f.hint);
-			if (s.layout === f.id) btn.addClass("is-on");
-			btn.onclick = () => { s.layout = f.id; void this.plugin.saveSettings(); this.applyForm(f.id); };
+			if (s.layout === f.id && !s.tableOn) btn.addClass("is-on");
+			btn.onclick = () => pick(f.id);
 			this.formBtns.set(f.id, btn);
 		}
-		const bf = row("Blend into").createEl("select");
-		for (const f of FORMS) if (f.id !== "anatomy") bf.createEl("option", { text: f.name, value: f.id });
-		bf.value = s.blendForm;
-		bf.onchange = () => { s.blendForm = bf.value; void this.plugin.saveSettings(); this.blendReady = false; };
-		range("Arrangement", 0, 1, 0.01, () => 0, v => this.blend(v));
-		const ord = row("Order").createEl("select");
-		ord.createEl("option", { text: "Oldest first", value: "old" });
-		ord.createEl("option", { text: "Newest first", value: "new" });
-		ord.value = s.newestFirst ? "new" : "old";
-		ord.onchange = () => { s.newestFirst = ord.value === "new"; void this.plugin.saveSettings(); this.applyBirths(); };
+		section("ANSWERS");
+		into.createDiv({ text: "Forms that answer a question", cls: "mb-hint" });
+		const ans = into.createDiv("mb-forms");
+		for (const f of FORMS.filter(f => f.answer)) {
+			const btn = ans.createEl("button", { text: f.name, cls: "mb-seg" });
+			btn.setAttr("title", f.hint);
+			if (s.layout === f.id && !s.tableOn) btn.addClass("is-on");
+			btn.onclick = () => pick(f.id);
+			this.formBtns.set(f.id, btn);
+		}
+		// colour switch, as in the answers panel
+		const cs = into.createDiv("mb-forms mb-forms-3");
+		for (const [t, v] of [["Spectrum", "spectrum"], ["Areas", "areas"], ["Quiet", "quiet"]] as const) {
+			const b = cs.createEl("button", { text: t, cls: "mb-seg" + (s.colorMode === v ? " is-on" : "") });
+			b.onclick = () => { s.colorMode = v; void this.plugin.saveSettings(); this.recolor(); cs.findAll(".mb-seg").forEach(x => x.toggleClass("is-on", x === b)); if (this.colorSel) this.colorSel.value = v; };
+		}
+		this.livingNote = into.createDiv({ cls: "mb-hint" });
 
 		section("GROUPS");
-		const cb = row("Clusters by").createEl("select");
-		cb.createEl("option", { text: "Area of life", value: "area" });
-		cb.createEl("option", { text: "Folder", value: "folder" });
-		cb.createEl("option", { text: "What it is", value: "type" });
-		cb.createEl("option", { text: "Month", value: "month" });
-		cb.value = s.groupBy;
-		cb.onchange = () => { s.groupBy = cb.value as "area" | "folder" | "type" | "month"; this.focusGroup = null; void this.plugin.saveSettings(); void this.build(false); };
+		select("Group by", [["Area of life", "area"], ["Folder", "folder"], ["Subfolder", "subfolder"], ["Month", "month"], ["Year", "year"], ["Tag", "tag"], ["Project", "project"], ["Hub", "hub"], ["Type property", "type"]],
+			() => s.groupBy, v => { s.groupBy = v as BrainSettings["groupBy"]; this.focusGroup = null; void this.build(false); });
+		this.layoutSel = select("Layout", FORMS.filter(f => !f.answer && f.id !== "anatomy").map(f => [f.name, f.id]), () => s.layout === "anatomy" ? "galaxy" : s.layout, v => pick(v));
+		check("Split", () => s.split, v => { s.split = v; const f = this.form; this.form = ""; this.applyForm(f); });
+		check("Hide unsorted", () => s.hideUnsorted, v => { s.hideUnsorted = v; void this.build(false); });
 
 		section("SHOW");
-		check("Body", () => s.showBody, v => { s.showBody = v; if (this.body) this.body.visible = v; });
 		check("Notes", () => true, v => { if (this.points) this.points.visible = v; });
-		check("Labels", () => s.showLabels, v => { s.showLabels = v; this.labelLayer.toggleClass("is-hidden", !v); });
+		check("Record", () => s.showRecord, v => { s.showRecord = v; if (this.pointMat) this.pointMat.uniforms.uRecord.value = v ? 1 : 0; });
+		if (Platform.isDesktop) check("Your own chats", () => s.includeChats, v => { s.includeChats = v; void this.build(false).then(() => this.renderNav()); });
+		check("Body", () => s.showBody, v => { s.showBody = v; if (this.body) this.body.visible = v; });
+		check("Counts", () => s.showCounts, v => { s.showCounts = v; this.reframe(); });
+		check("Links", () => s.links, v => { s.links = v; this.syncNerves(); });
+		check("Flowing names", () => s.showLabels, v => { s.showLabels = v; this.labelLayer.toggleClass("is-hidden", !v); });
+		check("Living system", () => s.firing, v => { s.firing = v; });
+		range("Firing brightness", 0.05, 2.5, 0.05, () => s.neuronBright, v => { s.neuronBright = v; if (this.fire) (this.fire.material as THREE.ShaderMaterial).uniforms.uGain.value = v; });
+
+		section("MOTION");
+		check("Turning", () => s.rotate, v => { s.rotate = v; this.syncSpin(); });
+		this.spinCheck = panel.findAll("input[type=checkbox]").pop() as HTMLInputElement;
+		const spd = range("Speed", 0.1, 4, 0.1, () => s.rotateSpeed, v => { s.rotateSpeed = v; spdLabel(); });
+		const spdLabel = () => (spd.parentElement?.firstElementChild as HTMLElement | null)?.setText(`Speed ${Math.round(s.rotateSpeed / 4 * 100)}%`);
+		spdLabel();
+
+		// everything else folds away under More
+		const more = panel.createEl("details", { cls: "mb-more" });
+		more.createEl("summary", { text: "More options" });
+		into = more;
 		const ns = row("Connections look like").createEl("select");
 		ns.createEl("option", { text: "Nerves", value: "nerves" });
 		ns.createEl("option", { text: "Body outline", value: "outline" });
@@ -364,6 +476,9 @@ export class BrainView extends ItemView {
 		lc.createEl("option", { text: "Nerves (gold)", value: "nerve" });
 		lc.value = s.linkColors;
 		lc.onchange = () => { s.linkColors = lc.value as "area" | "blood" | "nerve"; void this.plugin.saveSettings(); void this.build(false); };
+		const cap = row("Caption").createEl("input", { type: "text", placeholder: "a short phrase over the brain" });
+		cap.value = s.caption;
+		cap.oninput = () => { s.caption = cap.value; void this.plugin.saveSettings(); this.showCaption(""); };
 
 		section("CAMERA");
 		const fr = row("Framing").createEl("select");
@@ -386,10 +501,10 @@ export class BrainView extends ItemView {
 		pal.onchange = () => { s.palette = pal.value; void this.plugin.saveSettings(); this.recolor(); };
 		range("Point size", 0.3, 5, 0.05, () => s.pointSize, v => { s.pointSize = v; if (this.pointMat) this.pointMat.uniforms.uSize.value = v * 22; if (this.dustMat) this.dustMat.uniforms.uSize.value = v; if (this.bodyMat) this.bodyMat.uniforms.uSize.value = v * 1.15; });
 		const cm = row("Colour mode").createEl("select");
-		for (const [t, v] of [["Areas", "areas"], ["Spectrum", "spectrum"], ["Quiet", "quiet"]]) cm.createEl("option", { text: t, value: v });
+		this.colorSel = cm;
+		for (const [t, v] of [["Areas", "areas"], ["Spectrum", "spectrum"], ["Quiet", "quiet"], ["Green", "green"], ["Lilac", "lilac"]]) cm.createEl("option", { text: t, value: v });
 		cm.value = s.colorMode;
-		cm.onchange = () => { s.colorMode = cm.value as "areas" | "spectrum" | "quiet"; void this.plugin.saveSettings(); this.recolor(); };
-		check("Counts on labels", () => s.showCounts, v => { s.showCounts = v; this.reframe(); });
+		cm.onchange = () => { s.colorMode = cm.value as BrainSettings["colorMode"]; void this.plugin.saveSettings(); this.recolor(); };
 		const sw = row("Body glow").createDiv("mb-swatches");
 		for (const c of ["#b9e6ff", "#ffffff", "#ffd98a", "#ff8fb1", "#a78bfa", "#5eead4", "#86efac", "#fda4af"]) {
 			const b = sw.createEl("button", { cls: "mb-swatch" });
@@ -399,32 +514,34 @@ export class BrainView extends ItemView {
 		}
 		range("Dot brightness", 0.3, 2, 0.05, () => s.dotBrightness, v => { s.dotBrightness = v; this.recolor(); });
 		range("Dot saturation", 0, 1.6, 0.05, () => s.dotSaturation, v => { s.dotSaturation = v; this.recolor(); });
-		check("Links", () => s.links, v => { s.links = v; this.syncNerves(); });
 		range("Link brightness", 0.005, 0.6, 0.005, () => s.nerveBrightness, v => {
 			s.nerveBrightness = v;
 			if (this.nerves) (this.nerves.material as THREE.LineBasicMaterial).opacity = v;
 			if (this.lineMat) this.lineMat.uniforms.uBright.value = Math.min(0.5, v * 1.6);
 		});
-		check("Neurons firing", () => s.firing, v => { s.firing = v; });
 		range("Firing speed", 0.2, 3, 0.1, () => s.firingRate, v => { s.firingRate = v; });
 		check("Starfield", () => s.starfield, v => { s.starfield = v; });
 		check("Glow", () => s.bloom, v => { s.bloom = v; });
 		check("Brain outline", () => s.outline, v => { s.outline = v; if (this.dust) this.dust.visible = v; });
 
-		section("MOTION");
-		check("Turning", () => s.rotate, v => { s.rotate = v; this.syncSpin(); });
-		this.spinCheck = panel.findAll("input[type=checkbox]").pop() as HTMLInputElement;
-		range("Speed", 0.1, 4, 0.1, () => s.rotateSpeed, v => { s.rotateSpeed = v; });
-
 		section("DATA");
-		check("Claude Code and Codex chats", () => s.includeChats, v => { s.includeChats = v; void this.build(false); });
 		const eng = row("Similarity").createEl("select");
 		eng.createEl("option", { text: "Words (built-in)", value: "tfidf" });
 		eng.createEl("option", { text: "Ollama embeddings", value: "ollama" });
 		eng.value = s.engine;
 		eng.onchange = () => { s.engine = eng.value as "tfidf" | "ollama"; void this.plugin.saveSettings(); void this.build(true); };
-		const rb = panel.createEl("button", { text: "Rebuild layout", cls: "mb-rebuild" });
+		const rb = into.createEl("button", { text: "Rebuild layout", cls: "mb-rebuild" });
 		rb.onclick = () => void this.build(true);
+
+		// footer: Walkthrough · Show a demo brain · Reset
+		const foot = panel.createDiv("mb-panel-foot");
+		foot.createEl("a", { text: "Walkthrough" }).onclick = () => this.walkthrough();
+		this.demoLink = foot.createEl("a", { text: this.demo ? "Leave the demo" : "Show a demo brain" });
+		this.demoLink.onclick = () => void this.toggleDemo(!this.demo);
+		foot.createEl("a", { text: "Reset" }).onclick = () => {
+			s.layout = "anatomy"; s.tableOn = false; s.framing = "body"; this.searchEl.value = "";
+			void this.plugin.saveSettings(); arr.value = "0"; this.focusFolder(null); this.form = ""; this.applyForm("anatomy");
+		};
 	}
 
 	private syncSpin() {
@@ -474,7 +591,7 @@ export class BrainView extends ItemView {
 
 		this.composer = new EffectComposer(r);
 		this.composer.addPass(new RenderPass(this.scene, this.camera));
-		this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.6, 0.35, 0.12);
+		this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.3, 0.32);
 		this.composer.addPass(this.bloom);
 
 		r.domElement.addEventListener("webglcontextlost", e => e.preventDefault());
@@ -515,9 +632,18 @@ export class BrainView extends ItemView {
 		this.dustAmt += ((this.form === "anatomy" ? 1 : 0) - this.dustAmt) * 0.08;
 		if (this.dustMat) this.dustMat.uniforms.uMix.value = 1 - this.dustAmt;
 		if (this.bodyMat) this.bodyMat.uniforms.uMix.value = 1 - this.dustAmt;
+		if ((this.frameNo = (this.frameNo + 1) % 2) === 0) this.drawGlyph(performance.now());
+		const dist = this.controls ? this.camera.position.distanceTo(this.controls.target) : 6;
+		for (const m of [this.pointMat, this.dustMat, this.bodyMat]) if (m) m.uniforms.uDist.value = dist;
 		if (this.grow < 1.2) {
 			this.grow = Math.min(1.2, this.grow + 0.009);
 			for (const m of [this.pointMat, this.dustMat, this.bodyMat]) if (m) m.uniforms.uGrow.value = this.grow;
+			if (this.loadEl) {
+				const pct = Math.min(100, Math.round(this.grow / 1.2 * 100));
+				this.loadEl.toggleClass("is-done", pct >= 100);
+				(this.loadEl.firstChild as HTMLElement).setText(`Loading your record… ${pct}%`);
+				(this.loadEl.lastChild!.firstChild as HTMLElement).setCssStyles({ width: `${pct}%` });
+			}
 		}
 		this.mix += (this.targetMix - this.mix) * 0.07;
 		if (Math.abs(this.targetMix - this.mix) < 0.001) this.mix = this.targetMix;
@@ -553,16 +679,17 @@ export class BrainView extends ItemView {
 	private async build(recompute: boolean) {
 		this.dirty = 0;
 		const s = this.plugin.settings;
-		this.status("Reading vault…");
-		let entries = await collectNotes(this.app, s);
-		if (s.includeChats) {
+		this.status(this.demo ? "Growing the demo brain…" : "Reading vault…");
+		let entries = this.demo ? demoEntries() : await collectNotes(this.app, s);
+		if (s.includeChats && !this.demo) {
 			this.status("Reading Claude Code and Codex history…");
 			await sleep(20);
 			try { entries = entries.concat(collectChats()); } catch (e) { console.error("brainiac chats", e); }
 		}
+		if (s.hideUnsorted) entries = entries.filter(e => !UNSORTED.has(e.group));
 		if (!entries.length) { this.status("No notes found"); return; }
 
-		const cache = this.plugin.layoutCache;
+		const cache = this.cacheNow();
 		const engineChanged = cache.engine !== s.engine;
 		const missing = entries.filter(e => !cache.u[e.id]);
 		cache.g = cache.g ?? {};
@@ -588,7 +715,7 @@ export class BrainView extends ItemView {
 			cache.grp = {};
 			entries.forEach((e, i) => { cache.u[e.id] = u[i]; cache.g![e.id] = g[i]; cache.grp![e.id] = e.group; });
 			cache.engine = s.engine;
-			await this.plugin.saveSettings();
+			if (!this.demo) await this.plugin.saveSettings();
 		}
 		// notes added since the last layout get a stable spot in their folder's region
 		for (const e of entries) {
@@ -604,6 +731,15 @@ export class BrainView extends ItemView {
 		const nChats = entries.length - nNotes;
 		this.countText = `${nNotes.toLocaleString()} notes${nChats ? ` · ${nChats} chats` : ""} · ${(this.ownerOf.length - entries.length).toLocaleString()} paragraphs/messages`;
 		this.status(this.countText);
+		this.renderNav();
+		this.showCaption("");
+		if (this.tableFilter) {
+			const f = this.tableFilter, v = this.plugin.settings.table.filter;
+			f.empty();
+			f.createEl("option", { text: "Everything", value: "" });
+			for (const g of this.groups) f.createEl("option", { text: g.name, value: g.name });
+			f.value = this.groups.some(g => g.name === v) ? v : "";
+		}
 	}
 
 	private disposeScene() {
@@ -620,13 +756,13 @@ export class BrainView extends ItemView {
 	private makeGeometry() {
 		this.disposeScene();
 		const s = this.plugin.settings;
-		const cache = this.plugin.layoutCache.u;
+		const cache = this.cacheNow().u;
 		const entries = this.entries;
 
 		// groups sorted by size
 		const counts = new Map<string, number>();
 		for (const e of entries) counts.set(e.group, (counts.get(e.group) ?? 0) + 1);
-		const AR = parseAreas(s.areas);
+		const AR = parseAreas(this.areasText());
 		const rank = (n: string) => { const i = AR.order.indexOf(n); return i < 0 ? 99 : i; };
 		const names = [...counts.keys()].sort((a, b) =>
 			s.groupBy === "area" ? rank(a) - rank(b) || counts.get(b)! - counts.get(a)! : counts.get(b)! - counts.get(a)!);
@@ -675,7 +811,7 @@ export class BrainView extends ItemView {
 		this.deg = new Map();
 		if (s.groupBy === "area") {
 			const deg = this.deg, back = new Map<string, number>();
-			const resolved = this.app.metadataCache.resolvedLinks;
+			const resolved = this.linkMap();
 			for (const src in resolved) for (const dst in resolved[src]) {
 				if (dst === src) continue;
 				back.set(dst, (back.get(dst) ?? 0) + 1);
@@ -728,13 +864,18 @@ export class BrainView extends ItemView {
 
 		const posA: number[] = [], birth: number[] = [], size: number[] = [], owner: number[] = [], part: number[] = [], rand: number[] = [];
 		this.primaryIdx = [];
+		{
+			const at = new Map(entries.map((e, i) => [e.id, i]));
+			this.degE = entries.map(() => 0);
+			entries.forEach((e, i) => { for (const l of e.links) { const j = at.get(l); if (j !== undefined && j !== i) { this.degE[i]++; this.degE[j]++; } } });
+		}
 		this.uE = []; this.gE = []; this.gIdx = []; this.site = [];
 
 		entries.forEach((e, ei) => {
 			const gi = gIndex.get(e.group)!;
 			const a = assign.get(e.group)!;
 			const base = cache[e.id] as Vec3;
-			this.uE.push(base); this.gE.push(this.plugin.layoutCache.g![e.id] as Vec3); this.gIdx.push(gi);
+			this.uE.push(base); this.gE.push(this.cacheNow().g![e.id] as Vec3); this.gIdx.push(gi);
 			let u: Vec3 = [base[0], base[1], base[2]];
 			if (e.kind === "chat") u = [base[0], chatRank.get(e.id)!, base[2]];
 			if (a.hi !== undefined) u = [u[0], a.lo! + u[1] * (a.hi - a.lo!), u[2]];
@@ -793,7 +934,7 @@ export class BrainView extends ItemView {
 		this.ownerOf = Int32Array.from(owner);
 		this.partOf = Int16Array.from(part);
 		this.partDim = Math.min(1, Math.max(0.1, 12000 / Math.max(1, part.length)));
-		if (this.bloom) this.bloom.strength = part.length > 50000 ? 0.45 : 0.6;
+		if (this.bloom) this.bloom.strength = part.length > 50000 ? 0.42 : 0.55;
 		this.rawBirth = birth;
 		this.births = birth.slice();
 		this.anatomyPos = Float32Array.from(posA);
@@ -810,7 +951,7 @@ export class BrainView extends ItemView {
 			x /= n; y /= n; z /= n;
 			const inBody = y < -0.6;
 			const p: Vec3 = AR.spine.includes(g.name) && s.groupBy === "area" ? [-0.3, y, z] : inBody ? [xr + 0.12, y, z] : [x * 1.35, 0.12 + (y - 0.12) * 1.3, z * 1.35];
-			return { text: `${g.name} ${g.count}`, p, kind: "group" };
+			return { text: `${g.name} ${g.count}`, p, kind: "group", at: [x, y, z] };
 		}).filter((l): l is Label => l !== null);
 		// keep labels from piling up: brain areas in a column on each side, body areas in a column on the right
 		const column = (ls: Label[], x: number, gap: number) => {
@@ -834,9 +975,12 @@ export class BrainView extends ItemView {
 		geo.setAttribute("size", new THREE.Float32BufferAttribute(size, 1));
 		geo.setAttribute("sel", new THREE.Float32BufferAttribute(new Float32Array(n), 1));
 		geo.setAttribute("color", new THREE.Float32BufferAttribute(new Float32Array(n * 3), 3));
+		const prim = new Float32Array(n);
+		for (const p of this.primaryIdx) prim[p] = 1;
+		geo.setAttribute("prim", new THREE.Float32BufferAttribute(prim, 1));
 		this.pointMat = new THREE.ShaderMaterial({
 			vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-			uniforms: { uMix: { value: this.mix }, uTime: { value: this.time + 0.001 }, uSize: { value: s.pointSize * 22 }, uPix: { value: 1 }, uFocus: { value: 0 }, uGrow: { value: this.grow } },
+			uniforms: { uMix: { value: this.mix }, uTime: { value: this.time + 0.001 }, uSize: { value: s.pointSize * 22 }, uPix: { value: 1 }, uFocus: { value: 0 }, uGrow: { value: this.grow }, uRecord: { value: s.showRecord ? 1 : 0 }, uDist: { value: 6 } },
 		});
 		this.points = new THREE.Points(geo, this.pointMat);
 		this.points.frustumCulled = false;
@@ -847,7 +991,7 @@ export class BrainView extends ItemView {
 		dgeo.setAttribute("position", new THREE.BufferAttribute(outlinePoints(20000), 3));
 		this.dustMat = new THREE.ShaderMaterial({
 			vertexShader: DUST_VERT, fragmentShader: DUST_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize }, uAlpha: { value: 0.6 }, uGrow: { value: this.grow }, uColor: { value: new THREE.Color(0xb4c4e6) } },
+			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize }, uAlpha: { value: 0.6 }, uGrow: { value: this.grow }, uDist: { value: 6 }, uColor: { value: new THREE.Color(0xb4c4e6) } },
 		});
 		this.dust = new THREE.Points(dgeo, this.dustMat);
 		this.dust.frustumCulled = false;
@@ -859,7 +1003,7 @@ export class BrainView extends ItemView {
 		bgeo.setAttribute("position", new THREE.BufferAttribute(bodyPoints(40000), 3));
 		this.bodyMat = new THREE.ShaderMaterial({
 			vertexShader: DUST_VERT, fragmentShader: DUST_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize * 1.15 }, uAlpha: { value: 0.5 }, uGrow: { value: this.grow }, uColor: { value: new THREE.Color(s.bodyColor) } },
+			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize * 1.15 }, uAlpha: { value: 0.5 }, uGrow: { value: this.grow }, uDist: { value: 6 }, uColor: { value: new THREE.Color(this.bodyTint()) } },
 		});
 		this.body = new THREE.Points(bgeo, this.bodyMat);
 		this.body.frustumCulled = false;
@@ -945,7 +1089,7 @@ export class BrainView extends ItemView {
 					// along its rib (like the nerves that run under each rib) back to its vertebra
 					const pts: number[][] = [p];
 					for (let k = 1; k <= 4; k++) { const q = ribPoint(st.i, st.s * (1 - k / 4.4), st.side); pts.push([q[0], q[1] - 0.012, q[2]]); }
-					const t = vertT(7 + st.i), c = spinePoint(t);
+					const t = ribT(st.i), c = spinePoint(t);
 					pts.push([st.side * 0.05, c[1], c[2] - 0.005]);
 					return { pts, t };
 				}
@@ -1041,7 +1185,7 @@ export class BrainView extends ItemView {
 			fgeo.setAttribute("aColor", new THREE.Float32BufferAttribute(new Float32Array(MAXF * 3), 3));
 			this.fire = new THREE.Points(fgeo, new THREE.ShaderMaterial({
 				vertexShader: FIRE_VERT, fragmentShader: FIRE_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-				uniforms: { uPix: { value: this.renderer?.getPixelRatio() ?? 1 }, uSize: { value: 120 } },
+				uniforms: { uPix: { value: this.renderer?.getPixelRatio() ?? 1 }, uSize: { value: 120 }, uGain: { value: s.neuronBright } },
 			}));
 			this.fire.frustumCulled = false;
 			this.world.add(this.fire);
@@ -1051,11 +1195,37 @@ export class BrainView extends ItemView {
 
 		}
 		this.form = "";
-		this.applyForm(s.layout in LAYOUTS || s.layout === "anatomy" ? s.layout : "anatomy", true);
+		this.applyForm(s.tableOn ? "table" : s.layout in LAYOUTS || s.layout === "anatomy" ? s.layout : "anatomy", true);
 		this.applyBirths();
 		this.applyFocus();
 		this.setTime(this.time);
 		if (this.tlPanel.hasClass("is-open")) this.renderTimeline();
+	}
+
+	// the body glow takes the one-hue mode's colour, otherwise the colour picked under Body glow
+	private bodyTint() {
+		const s = this.plugin.settings;
+		return s.colorMode === "green" || s.colorMode === "lilac" ? MONO[s.colorMode].body : s.bodyColor;
+	}
+
+	// the demo brain brings its own areas, layout and links, and never touches the vault's
+	private demo = false;
+	private demoCache: { engine: string; u: Record<string, number[]>; g?: Record<string, number[]>; grp?: Record<string, string> } = { engine: "", u: {}, g: {} };
+	private cacheNow() { return this.demo ? this.demoCache : this.plugin.layoutCache; }
+	private areasText() { return this.demo ? DEMO_AREAS : this.plugin.settings.areas; }
+	private linkMap(): Record<string, Record<string, number>> {
+		if (!this.demo) return this.app.metadataCache.resolvedLinks;
+		const m: Record<string, Record<string, number>> = {};
+		for (const e of this.entries) { m[e.id] = {}; for (const l of e.links) m[e.id][l] = 1; }
+		return m;
+	}
+	private async toggleDemo(on: boolean) {
+		this.demo = on;
+		this.focusGroup = null;
+		this.demoLink?.setText(on ? "Leave the demo" : "Show a demo brain");
+		if (on && this.plugin.settings.groupBy !== "area") new Notice("The demo brain is grouped by area of life");
+		await this.build(false);
+		this.renderNav();
 	}
 
 	private recolor() {
@@ -1063,12 +1233,13 @@ export class BrainView extends ItemView {
 		const pal = PALETTES[this.plugin.settings.palette] ?? [];
 		const n = this.groups.length;
 		const byArea = this.plugin.settings.groupBy === "area";
-		const areaColors = parseAreas(this.plugin.settings.areas).colors;
+		const areaColors = parseAreas(this.areasText()).colors;
 		const usePal = this.plugin.settings.palette !== "Default";
 		const mode = this.plugin.settings.colorMode;
 		this.groups.forEach((g, i) => {
 			if (mode === "spectrum") g.color.setHSL(0.66 - 0.66 * (n === 1 ? 0 : i / (n - 1)), 0.85, 0.6);
 			else if (mode === "quiet") g.color.setHSL(0.6, 0.08, 0.55 + 0.1 * ((i % 3) / 2));
+			else if (mode === "green" || mode === "lilac") g.color.setHSL(MONO[mode].h + 0.03 * ((i % 3) - 1), MONO[mode].s, 0.5 + 0.08 * ((i % 4) / 3));
 			else if (byArea && !usePal && areaColors[g.name]) g.color.set(areaColors[g.name]);
 			else if (!pal.length) g.color.setHSL((i * 0.618 + 0.02) % 1, 0.75, 0.6);
 			else {
@@ -1086,13 +1257,16 @@ export class BrainView extends ItemView {
 		const gi = new Map(this.groups.map((g, i) => [g.name, i]));
 		const col = this.points.geometry.getAttribute("color") as THREE.BufferAttribute;
 		const tmp = new THREE.Color();
+		// one-hue modes: notes are bright dots and their paragraphs a fine, dimmer dust, as in mindcorpus
+		const mono = mode === "green" || mode === "lilac", primary = mono ? new Set(this.primaryIdx) : null;
 		for (let p = 0; p < this.ownerOf.length; p++) {
 			const g = this.groups[gi.get(this.entries[this.ownerOf[p]].group)!];
 			const jitter = 0.75 + ((p * 2654435761) % 1000) / 1000 * 0.5;
-			tmp.copy(g.color).multiplyScalar(jitter);
+			tmp.copy(g.color).multiplyScalar(jitter * (primary && !primary.has(p) ? 0.5 : primary ? 1.5 : 1));
 			col.setXYZ(p, tmp.r, tmp.g, tmp.b);
 		}
 		col.needsUpdate = true;
+		(this.bodyMat?.uniforms.uColor.value as THREE.Color | undefined)?.set(this.bodyTint());
 		this.renderLegend();
 		this.renderActivity();
 		this.renderScan();
@@ -1100,49 +1274,185 @@ export class BrainView extends ItemView {
 
 	private renderLegend() {
 		this.legend.empty();
-		const byArea = this.plugin.settings.groupBy === "area";
-		this.legend.createDiv({ text: byArea ? "AREAS OF YOUR LIFE" : "BY FOLDER", cls: "mb-legend-title" });
+		const s = this.plugin.settings;
+		const by = this.demo ? "AREAS" : ({ area: "AREAS", folder: "FOLDERS", subfolder: "SUBFOLDERS", month: "MONTHS", year: "YEARS", tag: "TAGS", type: "KINDS" } as Record<string, string>)[s.groupBy] ?? "GROUPS";
+		const notes = this.entries.length, record = this.groups.reduce((n, g) => n + g.dots - g.count, 0);
+		const head = this.legend.createDiv("mb-leg-head");
+		head.createSpan({ text: by, cls: "mb-legend-title" });
+		head.createSpan({ text: `${notes.toLocaleString()} · ${record.toLocaleString()}`, cls: "mb-leg-total" });
+		const cols = this.legend.createDiv("mb-leg-cols");
+		cols.createSpan({ text: "" }); cols.createSpan({ text: "NOTES" }); cols.createSpan({ text: "RECORD" });
 		const wrap = this.legend.createDiv("mb-legend-items");
-		for (const g of this.groups) {
+		const SHOW = 8, list = this.legendAll ? this.groups : this.groups.slice(0, SHOW);
+		for (const g of list) {
 			const it = wrap.createDiv("mb-legend-item");
 			if (this.focusGroup === g.name) it.addClass("is-on");
-			const dot = it.createSpan("mb-dot");
-			dot.style.background = `#${g.color.getHexString()}`;
-			it.createSpan({ text: g.name });
-			it.createSpan({ text: ` ${g.count}`, cls: "mb-count" });
+			const open = this.legendOpen.has(g.name);
+			const caret = it.createSpan({ text: open ? "▾" : "▸", cls: "mb-caret" });
+			caret.onclick = ev => { ev.stopPropagation(); if (open) this.legendOpen.delete(g.name); else this.legendOpen.add(g.name); this.renderLegend(); };
+			it.createSpan("mb-dot").style.background = `#${g.color.getHexString()}`;
+			it.createSpan({ text: g.name, cls: "mb-leg-name" });
+			it.createSpan({ text: g.count.toLocaleString(), cls: "mb-count" });
+			it.createSpan({ text: (g.dots - g.count).toLocaleString(), cls: "mb-count" });
 			it.onclick = () => this.focusFolder(this.focusGroup === g.name ? null : g.name);
+			if (open) {
+				// its most-linked notes, each opening in the living file
+				const idx = this.entries.map((e, i) => i).filter(i => this.entries[i].group === g.name).sort((a, b) => (this.degE[b] ?? 0) - (this.degE[a] ?? 0)).slice(0, 6);
+				for (const i of idx) {
+					const sub = wrap.createDiv({ text: this.entries[i].title, cls: "mb-leg-sub" });
+					sub.onclick = () => this.showNote(i);
+				}
+			}
+		}
+		if (this.groups.length > SHOW) {
+			const more = wrap.createDiv({ text: this.legendAll ? "fewer" : `${this.groups.length - SHOW} more`, cls: "mb-leg-more" });
+			more.onclick = () => { this.legendAll = !this.legendAll; this.renderLegend(); };
 		}
 		this.legend.setAttr("title", "Hover a speck to see the note · Click to open it · Drag to turn · Scroll to zoom");
-		if (this.focusGroup || this.searchEl.value) {
-			const all = this.legend.createEl("button", { text: "Show everything", cls: "mb-show-all" });
-			all.onclick = () => { this.searchEl.value = ""; this.focusFolder(null); };
-		}
-		if (this.minimap) this.drawMinimap(this.minimap);
+		this.renderRings();
+		this.renderSpark();
+		this.makeGlyph();
 	}
 
-	// a small map of the whole body, front on, in area colours (like mindcorpus's corner brain); the focused area stays bright
-	private drawMinimap(cv: HTMLCanvasElement) {
-		const pos = this.anatomyPos, col = this.points?.geometry.getAttribute("color");
-		if (!pos || !col) return;
-		const W = 120, H = 150, dpr = window.devicePixelRatio || 1;
+	// ---------- sidebar: the views ----------
+	private renderNav() {
+		if (!this.navList) return;
+		const el = this.navList;
+		el.empty();
+		const s = this.plugin.settings;
+		const cmds = (this.app as unknown as { commands: { executeCommandById(id: string): boolean } }).commands;
+		const item = (text: string, on: boolean, run: () => void, sub?: string) => {
+			const it = el.createDiv({ cls: "mb-nav-item" + (on ? " is-on" : "") });
+			it.createSpan({ text });
+			if (sub) it.createSpan({ text: sub, cls: "mb-nav-sub" });
+			it.onclick = run;
+			return it;
+		};
+		const panelsShut = !s.showScan && !this.tlPanel?.hasClass("is-open") && !this.focusGroup && !this.hubPanel?.hasClass("is-open");
+		item("Brain", this.form === "anatomy" && panelsShut, () => {
+			s.showScan = false; this.tlPanel.removeClass("is-open"); this.searchEl.value = "";
+			s.layout = "anatomy"; s.tableOn = false; void this.plugin.saveSettings();
+			this.focusFolder(null); this.renderScan(); this.applyForm("anatomy"); this.renderNav();
+		});
+		item("Write", false, () => { cmds.executeCommandById("daily-notes"); }, "Today");
+		this.scanBtn = item("Numbers", s.showScan, () => {
+			s.showScan = !s.showScan; void this.plugin.saveSettings();
+			if (s.showScan) this.menuPanel?.removeClass("is-open");
+			this.renderScan(); this.renderNav();
+		});
+		item("Timeline", this.tlPanel?.hasClass("is-open") ?? false, () => { this.tlPanel.toggleClass("is-open", !this.tlPanel.hasClass("is-open")); this.renderTimeline(); this.renderNav(); });
+		const untagged = this.entries.filter(e => e.kind === "note" && !e.tags?.length).length;
+		item("Review", this.reviewing, () => this.showReview(), untagged ? String(untagged) : undefined);
+		item("Files", false, () => { cmds.executeCommandById("file-explorer:open"); });
+		if (Platform.isDesktop && !this.demo) {
+			const chats = this.entries.filter(e => e.kind === "chat").length;
+			item("Your AI", s.includeChats, () => { s.includeChats = !s.includeChats; void this.plugin.saveSettings(); void this.build(false).then(() => this.renderNav()); }, s.includeChats ? String(chats) : "off");
+		}
+		if (this.demo) item("Leave the demo", true, () => void this.toggleDemo(false));
+		const add = el.createDiv({ text: "+ Add", cls: "mb-nav-item mb-nav-add" });
+		add.onclick = () => { cmds.executeCommandById("file-explorer:new-file"); };
+		const all = el.createDiv("mb-nav-item mb-nav-toggle");
+		all.createSpan({ text: "Show everything" });
+		const everything = !this.focusGroup && !this.searchEl.value;
+		all.createSpan({ cls: "mb-switch" + (everything ? " is-on" : "") });
+		all.onclick = () => { this.searchEl.value = ""; this.focusFolder(null); this.renderNav(); };
+	}
+
+	// ---------- the mini-brain: a slowly turning glyph of the brain's notes, joined to their nearest neighbours ----------
+	private makeGlyph() {
+		this.glyphPts = []; this.glyphEdges = [];
+		const pos = this.anatomyPos;
+		if (!pos) return;
+		const brain = this.entries.map((_, i) => i).filter(i => this.site[i]?.kind === "brain").sort((a, b) => (this.degE[b] ?? 0) - (this.degE[a] ?? 0)).slice(0, 70);
+		for (const i of brain) {
+			const p = this.primaryIdx[i], g = this.groups[this.gIdx[i]];
+			this.glyphPts.push({ p: [pos[p * 3], pos[p * 3 + 1], pos[p * 3 + 2]], c: `#${g.color.getHexString()}` });
+		}
+		const P = this.glyphPts;
+		P.forEach((a, i) => {
+			const near = P.map((b, j) => [j, (a.p[0] - b.p[0]) ** 2 + (a.p[1] - b.p[1]) ** 2 + (a.p[2] - b.p[2]) ** 2] as [number, number]).filter(x => x[0] !== i).sort((x, y) => x[1] - y[1]).slice(0, 2);
+			for (const [j] of near) this.glyphEdges.push([i, j]);
+		});
+	}
+	private drawGlyph(t: number) {
+		const cv = this.glyph;
+		if (!cv || !this.glyphPts.length || !cv.isShown()) return;
+		const W = 120, H = 96, dpr = window.devicePixelRatio || 1;
+		if (cv.width !== W * dpr) { cv.width = W * dpr; cv.height = H * dpr; }
+		const g = cv.getContext("2d");
+		if (!g) return;
+		g.setTransform(dpr, 0, 0, dpr, 0, 0);
+		g.clearRect(0, 0, W, H);
+		const a = t * 0.0004, ca = Math.cos(a), sa = Math.sin(a), sc = 46;
+		const xy = this.glyphPts.map(q => [W / 2 + (q.p[0] * ca + q.p[2] * sa) * sc, H / 2 - (q.p[1] - 0.3) * sc]);
+		g.strokeStyle = "rgba(255,255,255,0.28)"; g.lineWidth = 0.6;
+		g.beginPath();
+		for (const [i, j] of this.glyphEdges) { g.moveTo(xy[i][0], xy[i][1]); g.lineTo(xy[j][0], xy[j][1]); }
+		g.stroke();
+		this.glyphPts.forEach((q, i) => { g.fillStyle = q.c; g.beginPath(); g.arc(xy[i][0], xy[i][1], 1.6, 0, 7); g.fill(); });
+	}
+
+	// ---------- tags and review rings, and the activity sparkline ----------
+	private renderRings() {
+		const el = this.rings;
+		if (!el) return;
+		el.empty();
+		const notes = this.entries.filter(e => e.kind === "note");
+		if (!notes.length) return;
+		const ring = (label: string, pct: number, run: () => void) => {
+			const r = el.createDiv("mb-ring-row");
+			r.createDiv("mb-ring").setCssProps({ "--p": `${pct}%` });
+			r.createSpan({ text: `${label} ${pct}%` });
+			r.onclick = run;
+		};
+		ring("Tags", Math.round(notes.filter(e => e.tags?.length).length / notes.length * 100), () => this.showReview());
+		ring("Review", Math.round(notes.filter(e => e.reviewed).length / notes.length * 100), () => this.showReview());
+	}
+	private renderSpark() {
+		const cv = this.spark;
+		if (!cv || !this.entries.length) return;
+		const W = 160, H = 34, dpr = window.devicePixelRatio || 1, DAYS = 120;
 		cv.width = W * dpr; cv.height = H * dpr;
 		const g = cv.getContext("2d");
 		if (!g) return;
 		g.scale(dpr, dpr);
-		g.globalCompositeOperation = "lighter";
-		const sc = 25, cx = W / 2, top = 24, step = Math.max(1, Math.floor(pos.length / 3 / 6000));
-		const focus = this.focusGroup ? this.groups.findIndex(x => x.name === this.focusGroup) : -1;
-		for (let i = 0; i < pos.length / 3; i += step) {
-			const dim = focus >= 0 && this.gIdx[this.ownerOf[i]] !== focus ? 0.12 : 0.7;
-			const c = (k: number) => Math.round(Math.min(1, col.getComponent(i, k)) * 255);
-			g.fillStyle = `rgba(${c(0)},${c(1)},${c(2)},${dim})`;
-			g.fillRect(cx + pos[i * 3] * sc, top - pos[i * 3 + 1] * sc, 1.2, 1.2);
-		}
+		const end = Math.floor(Date.now() / 864e5), per = new Array<number>(DAYS).fill(0);
+		for (const e of this.entries) { const d = end - Math.floor(e.time / 864e5); if (d >= 0 && d < DAYS) per[DAYS - 1 - d]++; }
+		const peak = Math.max(1, ...per), bw = W / DAYS;
+		g.fillStyle = "rgba(255,255,255,0.7)";
+		per.forEach((n, k) => { if (n) { const h = Math.max(1, n / peak * (H - 2)); g.fillRect(k * bw, H - h, Math.max(0.8, bw - 0.4), h); } });
+		cv.setAttr("title", `Notes per day, last ${DAYS} days (busiest: ${peak})`);
+	}
+
+	// ---------- the walkthrough: a short camera tour of the body with a caption at each stop ----------
+	private walkthrough() {
+		this.tour.forEach(t => window.clearTimeout(t));
+		this.tour = [];
+		this.menuPanel?.removeClass("is-open");
+		if (this.form !== "anatomy") this.applyForm("anatomy");
+		const stops: [string, Vec3, number][] = [
+			["Your brain: every note is a dot", [0, 0.3, 0], 4.4],
+			["The spine: your most-linked notes", [0, -1.6, 0], 5],
+			["The ribcage: the areas you live in", [0, -2, 0], 5.8],
+			["The roots: the rest of your life", [0, -3.6, 0], 5.4],
+			["Your whole record", [0, -2, 0], 0],
+		];
+		stops.forEach(([text, c, z], k) => this.tour.push(window.setTimeout(() => {
+			this.showCaption(text);
+			if (z) { this.targetCenter.set(c[0], c[1], c[2]); this.zoomTo = z; } else this.reframe();
+			if (k === stops.length - 1) this.tour.push(window.setTimeout(() => this.showCaption(""), 3000));
+		}, k * 3500)));
+	}
+	private showCaption(text: string) {
+		const t = text || this.plugin.settings.caption;
+		this.caption.setText(t);
+		this.caption.toggleClass("is-on", !!t);
 	}
 
 	// ---------- forms ----------
 	private ctx(): Ctx {
-		return { entries: this.entries, gi: this.gIdx, groups: this.groups, u: this.uE, g: this.gE, tMin: this.tMin, tMax: this.tMax };
+		const s = this.plugin.settings;
+		return { entries: this.entries, gi: this.gIdx, groups: this.groups, u: this.uE, g: this.gE, tMin: this.tMin, tMax: this.tMax, deg: this.degE, tagged: this.entries.map(e => !!e.tags?.length), table: s.table };
 	}
 
 	// per-point positions for a form: anatomy is precomputed, the rest scatter
@@ -1158,7 +1468,17 @@ export class BrainView extends ItemView {
 			pos[p * 3 + 1] = res.anchor[e * 3 + 1] + rnd[p * 3 + 1] * sp;
 			pos[p * 3 + 2] = res.anchor[e * 3 + 2] + rnd[p * 3 + 2] * sp * zf;
 		}
-		return { pos, labels: res.labels, flat: res.flat, stat: res.stat };
+		// Split: pull each group away from the middle so the groups stand apart (shapes only; the answers keep their axes)
+		let labels = res.labels;
+		if (this.plugin.settings.split && !FORMS.find(f => f.id === form)?.answer) {
+			const G = this.groups.length, c = new Float64Array(G * 3), k = new Float64Array(G), all = [0, 0, 0];
+			this.entries.forEach((_, e) => { const gi = this.gIdx[e]; for (let d = 0; d < 3; d++) { c[gi * 3 + d] += res.anchor[e * 3 + d]; all[d] += res.anchor[e * 3 + d]; } k[gi]++; });
+			for (let d = 0; d < 3; d++) all[d] /= Math.max(1, this.entries.length);
+			const off = (gi: number, d: number) => k[gi] ? (c[gi * 3 + d] / k[gi] - all[d]) * 0.6 : 0;
+			for (let p = 0; p < n; p++) { const gi = this.gIdx[this.ownerOf[p]]; for (let d = 0; d < 3; d++) pos[p * 3 + d] += off(gi, d); }
+			labels = labels.map(l => { const gi = this.groups.findIndex(g => l.kind === "group" && l.text.startsWith(g.name)); return gi < 0 ? l : { ...l, p: [l.p[0] + off(gi, 0), l.p[1] + off(gi, 1), l.p[2] + off(gi, 2)] as Vec3 }; });
+		}
+		return { pos, labels, flat: res.flat, stat: res.stat };
 	}
 
 	// nerves only make sense on the body, so they show in the anatomy form only
@@ -1173,7 +1493,7 @@ export class BrainView extends ItemView {
 	// re-aim the camera after a framing or field-of-view change
 	private reframe() {
 		const f = this.form; this.form = "";
-		this.applyForm(f || this.plugin.settings.layout);
+		this.applyForm(f || (this.plugin.settings.tableOn ? "table" : this.plugin.settings.layout));
 	}
 
 	// brain scan: totals, the most-connected notes and a few insights
@@ -1185,7 +1505,7 @@ export class BrainView extends ItemView {
 		this.scanBtn?.toggleClass("is-on", st.showScan);
 		if (!st.showScan || !this.entries.length) return;
 		const notes = this.entries.filter(e => e.kind === "note");
-		const resolved = this.app.metadataCache.resolvedLinks;
+		const resolved = this.linkMap();
 		const deg = new Map<string, number>();
 		let links = 0;
 		for (const src in resolved) for (const dst in resolved[src]) {
@@ -1238,6 +1558,18 @@ export class BrainView extends ItemView {
 		this.activity.toggleClass("is-hidden", !this.plugin.settings.showActivity);
 		if (!this.plugin.settings.showActivity) return;
 		this.activity.createDiv({ text: "RECENT CHANGES", cls: "mb-legend-title" });
+		if (this.demo) {
+			// the demo shows only its own invented notes, never the vault's
+			for (const e of [...this.entries].sort((a, b) => b.time - a.time).slice(0, 6)) {
+				const it = this.activity.createDiv("mb-act-item");
+				const g = this.groups.find(x => x.name === e.group);
+				it.createSpan("mb-dot").style.background = g ? "#" + g.color.getHexString() : "#888";
+				it.createSpan({ text: e.title, cls: "mb-act-name" });
+				it.createSpan({ text: new Date(e.time).toLocaleDateString([], { month: "short", day: "numeric" }), cls: "mb-count" });
+				it.onclick = () => this.showNote(this.entries.indexOf(e));
+			}
+			return;
+		}
 		const byId = new Map(this.entries.map(e => [e.id, e]));
 		const files = this.app.vault.getMarkdownFiles().sort((a, b) => b.stat.mtime - a.stat.mtime).slice(0, 6);
 		for (const f of files) {
@@ -1276,6 +1608,11 @@ export class BrainView extends ItemView {
 		this.form = form;
 		this.syncNerves();
 		this.formBtns.forEach((b, id) => b.toggleClass("is-on", id === form));
+		if (this.layoutSel && FORMS.some(f => f.id === form && !f.answer && f.id !== "anatomy")) this.layoutSel.value = form;
+		if (this.livingNote) {
+			const tf = this.plugin.settings.table.filter, live = form === "table" && tf ? 1 : this.groups.length;
+			this.livingNote.setText(form === "anatomy" ? "" : `${live} of ${this.groups.length} living files have something in this view`);
+		}
 		const { pos, labels, flat, stat } = this.formPositions(form);
 		const A = this.points.geometry.getAttribute("posA") as THREE.BufferAttribute;
 		const B = this.points.geometry.getAttribute("posB") as THREE.BufferAttribute;
@@ -1338,27 +1675,54 @@ export class BrainView extends ItemView {
 	}
 
 	private updateLabels() {
-		if (!this.formLabels.length || !this.renderer) return;
+		if (!this.renderer) return;
+		if (!this.formLabels.length) { this.leaders?.getContext("2d")?.clearRect(0, 0, this.leaders.width, this.leaders.height); return; }
 		const w = this.host.clientWidth, h = this.host.clientHeight;
 		const v = new THREE.Vector3();
-		const op = String(Math.max(0, (this.mix - 0.6) / 0.4));
+		const opN = Math.max(0, (this.mix - 0.6) / 0.4), op = String(opN);
+		// connector lines: each area label joined to the spot it names, like boxed labels on a chart
+		const cv = this.leaders, dpr = window.devicePixelRatio || 1;
+		const g = cv?.getContext("2d");
+		if (cv && g) {
+			if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+			g.setTransform(dpr, 0, 0, dpr, 0, 0);
+			g.clearRect(0, 0, w, h);
+			g.strokeStyle = `rgba(255,255,255,${0.32 * opN})`; g.lineWidth = 0.8;
+		}
+		const shape = !FORMS.find(f => f.id === this.form)?.answer && this.form !== "folders" && this.form !== "table";
+		const toScreen = (q: Vec3) => { v.set(q[0], q[1], q[2]).applyMatrix4(this.world.matrixWorld).project(this.camera); return [(v.x * 0.5 + 0.5) * w, (-v.y * 0.5 + 0.5) * h, v.z] as const; };
 		for (const { l, el } of this.formLabels) {
-			v.set(l.p[0], l.p[1], l.p[2]).applyMatrix4(this.world.matrixWorld).project(this.camera);
-			const vis = v.z < 1 && Math.abs(v.x) < 1.15 && Math.abs(v.y) < 1.15;
+			let [x, y, z] = toScreen(l.p);
+			const vis = z < 1 && x > -0.15 * w && x < 1.15 * w && y > -0.15 * h && y < 1.15 * h;
 			el.style.opacity = vis ? op : "0";
-			const x = (v.x * 0.5 + 0.5) * w, y = (-v.y * 0.5 + 0.5) * h;
+			let anchor: readonly [number, number, number] | null = null;
+			if (l.kind === "group" && l.at) anchor = toScreen(l.at);
+			else if (l.kind === "group" && shape) {
+				// shapes: lift the label off its group, outward from the middle of the view, and draw the line back
+				anchor = [x, y, z];
+				const dx = x - w / 2, dy = y - h / 2, d = Math.hypot(dx, dy) || 1;
+				x += dx / d * 46; y += dy / d * 46;
+			}
+			if (anchor && g && vis && opN > 0) { g.beginPath(); g.moveTo(anchor[0], anchor[1]); g.lineTo(x, y); g.stroke(); g.fillStyle = `rgba(255,255,255,${0.6 * opN})`; g.beginPath(); g.arc(anchor[0], anchor[1], 1.6, 0, 7); g.fill(); }
 			el.style.transform = l.kind === "axis" && l.text.length > 6 && this.form !== "folders"
 				? `translate(${x}px, ${y}px) translate(-100%, -50%)`
-				: `translate(${x}px, ${y}px) translate(-50%, ${l.kind === "group" ? "-150%" : "-50%"})`;
+				: `translate(${x}px, ${y}px) translate(-50%, ${l.kind === "group" && !anchor ? "-150%" : "-50%"})`;
 		}
 	}
 
 	private applyBirths() {
 		if (!this.points) return;
-		const nf = this.plugin.settings.newestFirst;
+		const nf = this.plugin.settings.newestFirst, big = this.plugin.settings.biggestFirst;
 		const attr = this.points.geometry.getAttribute("birth") as THREE.BufferAttribute;
+		// biggest first: rank notes by paragraphs, the biggest is born first
+		let rank: Float32Array | null = null;
+		if (big) {
+			const order = this.entries.map((_, i) => i).sort((a, b) => this.entries[b].parts.length - this.entries[a].parts.length);
+			rank = new Float32Array(this.entries.length);
+			order.forEach((e, k) => { rank![e] = k / Math.max(1, order.length - 1); });
+		}
 		for (let p = 0; p < this.rawBirth.length; p++) {
-			const b = nf ? 1 - this.rawBirth[p] : this.rawBirth[p];
+			const b = rank ? rank[this.ownerOf[p]] : nf ? 1 - this.rawBirth[p] : this.rawBirth[p];
 			this.births[p] = b;
 			attr.setX(p, b);
 		}
@@ -1393,6 +1757,8 @@ export class BrainView extends ItemView {
 	// ---------- folder hub: trail through its notes in time order + list ----------
 	private focusFolder(name: string | null) {
 		this.focusGroup = name;
+		this.noteShown = -1;
+		if (name) this.reviewing = false;
 		this.focusMonth = null;
 		this.searchEl.value = "";
 		this.applyFocus();
@@ -1425,31 +1791,115 @@ export class BrainView extends ItemView {
 		this.world.add(this.trail);
 	}
 
+	// ---------- the right-hand panel: a group's living file, a note card, or the review list (all read-only) ----------
+	private reviewing = false;
+	private noteShown = -1;
 	private renderHub() {
-		this.hubPanel.empty();
-		if (!this.focusGroup) { this.hubPanel.removeClass("is-open"); return; }
-		this.hubPanel.addClass("is-open");
-		const list = this.entries.filter(e => e.group === this.focusGroup).sort((a, b) => b.time - a.time);
-		const head = this.hubPanel.createDiv("mb-hub-head");
+		const el = this.hubPanel;
+		el.empty();
+		if (this.noteShown >= 0) { this.renderNoteCard(this.noteShown); return; }
+		if (this.reviewing) { this.renderReview(); return; }
+		if (!this.focusGroup) { el.removeClass("is-open"); return; }
+		el.addClass("is-open");
+		this.menuPanel?.removeClass("is-open");
+		const idx = this.entries.map((_, i) => i).filter(i => this.entries[i].group === this.focusGroup).sort((a, b) => this.entries[b].time - this.entries[a].time);
+		const list = idx.map(i => this.entries[i]);
+		if (!list.length) return;
+		const head = el.createDiv("mb-hub-head");
 		head.createDiv({ text: this.focusGroup, cls: "mb-hub-title" });
-		const close = head.createEl("button", { text: "×", cls: "mb-hub-close" });
-		close.onclick = () => this.focusFolder(null);
-		const first = list[list.length - 1], last = list[0];
-		const dots = list.reduce((n, e) => n + e.parts.length + 1, 0);
-		this.hubPanel.createDiv({ text: `${list.length} ${list[0]?.kind === "chat" ? "chats" : "notes"} · ${dots.toLocaleString()} dots · ${new Date(first.time).toLocaleDateString()} – ${new Date(last.time).toLocaleDateString()}`, cls: "mb-hub-meta" });
-		this.hubPanel.createDiv({ text: "The trail runs oldest (blue) to newest (red). Newest first:", cls: "mb-hub-meta" });
-		const ul = this.hubPanel.createDiv("mb-hub-list");
-		for (const e of list.slice(0, 300)) {
-			const it = ul.createDiv("mb-hub-item");
-			it.createDiv({ text: e.title, cls: "mb-hub-name" });
-			it.createDiv({ text: `${new Date(e.time).toLocaleDateString()} · ${e.parts.length} ${e.kind === "chat" ? "messages" : "paragraphs"}`, cls: "mb-hub-sub" });
-			it.onclick = async () => {
-				if (e.kind === "chat") { await navigator.clipboard.writeText(e.resume!); new Notice(`Copied: ${e.resume}`); return; }
-				const f = this.app.vault.getAbstractFileByPath(e.id);
-				if (f instanceof TFile) await this.app.workspace.getLeaf("tab").openFile(f);
-			};
+		head.createEl("button", { text: "×", cls: "mb-hub-close" }).onclick = () => this.focusFolder(null);
+		const today = new Date().toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+		el.createDiv({ text: `● ${this.demo ? "Demo" : this.app.vault.getName()}'s note · ${today}`, cls: "mb-hub-meta" });
+		// Opening: a short summary made from the notes themselves
+		el.createDiv({ text: "Opening", cls: "mb-living-sec" });
+		const fmt = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", year: "numeric" });
+		const paras = list.reduce((n, e) => n + e.parts.length, 0);
+		const months = new Map<string, number>();
+		for (const e of list) { const k = fmt(e.time); months.set(k, (months.get(k) ?? 0) + 1); }
+		const busiest = [...months].sort((a, b) => b[1] - a[1])[0];
+		const top = [...idx].sort((a, b) => (this.degE[b] ?? 0) - (this.degE[a] ?? 0)).slice(0, 3).map(i => this.entries[i].title);
+		const tagged = list.filter(e => e.tags?.length).length;
+		el.createDiv({ cls: "mb-living-text", text:
+			`${list.length} ${list[0].kind === "chat" ? "chats" : "notes"} and ${paras.toLocaleString()} paragraphs, written from ${fmt(list[list.length - 1].time)} to ${fmt(list[0].time)}. ` +
+			`The busiest month was ${busiest[0]} (${busiest[1]}). Most linked: ${top.join(", ")}. ` +
+			`The latest is ${list[0].title}. ${Math.round(tagged / list.length * 100)}% have a tag.` });
+		// by stage: what is still growing, what has settled, what is resting
+		const now = Date.now(), day = 864e5;
+		const stages: [string, number[]][] = [
+			["Growing · last two weeks", idx.filter(i => now - this.entries[i].time < 14 * day)],
+			["Settled · last three months", idx.filter(i => now - this.entries[i].time >= 14 * day && now - this.entries[i].time < 90 * day)],
+			["Resting · older", idx.filter(i => now - this.entries[i].time >= 90 * day)],
+		];
+		for (const [name, ids] of stages) {
+			if (!ids.length) continue;
+			el.createDiv({ text: `${name} (${ids.length})`, cls: "mb-living-sec" });
+			const ul = el.createDiv("mb-hub-list");
+			for (const i of ids.slice(0, 60)) this.hubItem(ul, i);
+			if (ids.length > 60) ul.createDiv({ text: `+ ${ids.length - 60} more`, cls: "mb-hub-sub" });
 		}
-		if (list.length > 300) ul.createDiv({ text: `+ ${list.length - 300} more`, cls: "mb-hub-sub" });
+		el.createDiv({ text: "Made from your notes each time you open it. It never changes them.", cls: "mb-hub-meta" });
+	}
+	private hubItem(ul: HTMLElement, i: number) {
+		const e = this.entries[i];
+		const it = ul.createDiv("mb-hub-item");
+		it.createDiv({ text: e.title, cls: "mb-hub-name" });
+		it.createDiv({ text: `${new Date(e.time).toLocaleDateString()} · ${e.parts.length} ${e.kind === "chat" ? "messages" : "paragraphs"}`, cls: "mb-hub-sub" });
+		it.onclick = () => this.showNote(i);
+	}
+	// a note opens here first: its opening lines, with a button to open it in Obsidian
+	private showNote(i: number) {
+		this.noteShown = i;
+		this.renderHub();
+	}
+	private renderNoteCard(i: number) {
+		const el = this.hubPanel, e = this.entries[i];
+		el.addClass("is-open");
+		this.menuPanel?.removeClass("is-open");
+		const head = el.createDiv("mb-hub-head");
+		head.createDiv({ text: e.title, cls: "mb-hub-title" });
+		head.createEl("button", { text: "×", cls: "mb-hub-close" }).onclick = () => { this.noteShown = -1; this.renderHub(); };
+		el.createDiv({ text: `● ${e.group} · ${new Date(e.time).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })} · ${this.degE[i] ?? 0} links`, cls: "mb-hub-meta" });
+		const btns = el.createDiv("mb-card-btns");
+		if (e.kind === "chat") btns.createEl("button", { text: "Copy resume command" }).onclick = async () => { await navigator.clipboard.writeText(e.resume!); new Notice(`Copied: ${e.resume}`); };
+		else if (!this.demo) btns.createEl("button", { text: "Open in Obsidian", cls: "mod-cta" }).onclick = async () => {
+			const f = this.app.vault.getAbstractFileByPath(e.id);
+			if (f instanceof TFile) await this.app.workspace.getLeaf("tab").openFile(f);
+		};
+		if (this.focusGroup || this.reviewing) btns.createEl("button", { text: "Back" }).onclick = () => { this.noteShown = -1; this.renderHub(); };
+		el.createDiv({ text: "Opening", cls: "mb-living-sec" });
+		const body = el.createDiv("mb-living-text");
+		if (this.demo || e.kind === "chat") { body.setText(this.demo ? "An invented note in the demo brain." : `${e.parts.length} messages.`); return; }
+		const f = this.app.vault.getAbstractFileByPath(e.id);
+		if (f instanceof TFile) void this.app.vault.cachedRead(f).then(t => {
+			if (this.noteShown !== i) return;
+			const paras = t.replace(/^---[\s\S]*?---/, "").split(/\n\s*\n/)
+				.map(p => p.split("\n").filter(l => !/^\s*\|/.test(l)).join("\n").trim()) // tables don't read as prose
+				.filter(p => p && !/^(!\[|<|---)/.test(p) && p.replace(/^#+\s*/, "") !== e.title)
+				.map(p => p.replace(/\[\[([^\]|]+)\|?([^\]]*)\]\]/g, (_, a: string, b: string) => b || a).replace(/[*_`>#]/g, "").trim()).filter(Boolean);
+			for (const p of paras.slice(0, 6)) body.createEl("p", { text: p.length > 400 ? p.slice(0, 400) + "…" : p });
+			if (paras.length > 6) body.createDiv({ text: `${paras.length - 6} more paragraphs`, cls: "mb-hub-sub" });
+		});
+	}
+	// Review: the notes with no tag yet, newest first
+	private showReview() {
+		this.reviewing = !this.reviewing || this.noteShown >= 0;
+		this.noteShown = -1;
+		if (this.reviewing) this.focusGroup = null;
+		this.renderHub();
+		this.renderNav();
+	}
+	private renderReview() {
+		const el = this.hubPanel;
+		el.addClass("is-open");
+		this.menuPanel?.removeClass("is-open");
+		const idx = this.entries.map((_, i) => i).filter(i => this.entries[i].kind === "note" && !this.entries[i].tags?.length).sort((a, b) => this.entries[b].time - this.entries[a].time);
+		const head = el.createDiv("mb-hub-head");
+		head.createDiv({ text: "Review", cls: "mb-hub-title" });
+		head.createEl("button", { text: "×", cls: "mb-hub-close" }).onclick = () => { this.reviewing = false; this.renderHub(); this.renderNav(); };
+		el.createDiv({ text: `${idx.length} notes have no tag yet. Add one and they leave this list. Mark a note reviewed: true to count it as reviewed.`, cls: "mb-hub-meta" });
+		const ul = el.createDiv("mb-hub-list");
+		for (const i of idx.slice(0, 200)) this.hubItem(ul, i);
+		if (idx.length > 200) ul.createDiv({ text: `+ ${idx.length - 200} more`, cls: "mb-hub-sub" });
 	}
 
 	// ---------- "When you wrote": dots per month, click a bar to light it up ----------
@@ -1458,7 +1908,7 @@ export class BrainView extends ItemView {
 		el.empty();
 		if (!el.hasClass("is-open") || !this.entries.length) return;
 		const head = el.createDiv("mb-hub-head");
-		head.createDiv({ text: "When you wrote", cls: "mb-hub-title" });
+		head.createDiv({ text: "Timeline", cls: "mb-hub-title" });
 		const close = head.createEl("button", { text: "×", cls: "mb-hub-close" });
 		close.onclick = () => { el.removeClass("is-open"); };
 		el.createDiv({ text: "Dots per month: notes and their paragraphs vs. messages you typed to Claude Code or Codex. Click a month to light it up in the brain.", cls: "mb-hub-meta" });
@@ -1642,7 +2092,8 @@ export class BrainView extends ItemView {
 			const p = this.primaryIdx[f.e], c = this.groups[this.gIdx[f.e]].color;
 			pa[n * 3] = pos[p * 3]; pa[n * 3 + 1] = pos[p * 3 + 1]; pa[n * 3 + 2] = pos[p * 3 + 2];
 			const deg = this.linksOf.get(f.e)?.length ?? 1; // hubs flash bigger
-			la[n] = f.life * (1.1 + 0.35 * Math.log2(1 + deg)); ca[n * 3] = c.r; ca[n * 3 + 1] = c.g; ca[n * 3 + 2] = c.b; n++;
+			la[n] = f.life * (1.1 + Math.min(1.1, 0.3 * Math.log2(1 + deg))); // hubs flash bigger, but never a blinding flare
+			ca[n * 3] = c.r; ca[n * 3 + 1] = c.g; ca[n * 3 + 2] = c.b; n++;
 		}
 		// each spark is a bright head with a fading tail behind it, drawn along the link's own path
 		for (const sp of this.sparks) {
@@ -1718,11 +2169,8 @@ export class BrainView extends ItemView {
 		const p = this.pick(e);
 		if (p < 0) return;
 		const en = this.entries[this.ownerOf[p]];
-		if (en.kind === "chat") {
-			await navigator.clipboard.writeText(en.resume!);
-			new Notice(`Copied: ${en.resume}`);
-			return;
-		}
+		// a plain click opens the note in the side panel first; Cmd/Ctrl-click opens it straight in Obsidian
+		if (!Keymap.isModEvent(e) || this.demo || en.kind === "chat") { this.showNote(this.ownerOf[p]); return; }
 		const f = this.app.vault.getAbstractFileByPath(en.id);
 		if (!(f instanceof TFile)) return;
 		const leaf = this.app.workspace.getLeaf(Keymap.isModEvent(e) || "tab");

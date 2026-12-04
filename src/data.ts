@@ -1,6 +1,7 @@
 import { App, Platform, TFile, requestUrl, getAllTags } from "obsidian";
 import { UMAP } from "umap-js";
 import { rng } from "./shape";
+import type { TableSpec } from "./layouts";
 
 export interface Entry {
 	id: string; // vault path, or "claude:<sessionId>" / "codex:<sessionId>"
@@ -8,9 +9,12 @@ export interface Entry {
 	title: string;
 	group: string;
 	time: number; // ms
+	added?: number; // ms, when the file was created (notes only)
 	clock: boolean; // true when the time of day is real, not a date-only guess
 	parts: string[]; // one label per real paragraph (notes) or message (chats); each becomes a dot
 	links: string[]; // ids this entry links to
+	tags?: string[]; // notes only
+	reviewed?: boolean; // a note marked reviewed: true (or status: reviewed) in its properties
 	text: string; // embedding text only, never displayed
 	resume?: string; // command that reopens the chat
 }
@@ -30,7 +34,7 @@ export interface BrainSettings {
 	links: boolean;
 	bloom: boolean;
 	outline: boolean;
-	groupBy: "area" | "folder" | "type" | "month";
+	groupBy: "area" | "folder" | "subfolder" | "type" | "month" | "year" | "tag" | "project" | "hub";
 	areaRules: string;
 	rulesVersion: number; // bumped when the default areas change, so old saved rules get replaced
 	areas: string; // one per line: "Name | #colour | brain, body, spine or fill", in display order // one per line: "text in the note's path => Area"; first match wins
@@ -44,14 +48,22 @@ export interface BrainSettings {
 	showActivity: boolean;
 	nerveStyle: "nerves" | "outline";
 	linkColors: "area" | "blood" | "nerve";
-	colorMode: "areas" | "spectrum" | "quiet";
+	colorMode: "areas" | "spectrum" | "quiet" | "green" | "lilac";
 	showCounts: boolean;
 	bodyColor: string;
 	blendForm: string;
 	firing: boolean;
 	firingRate: number;
+	neuronBright: number;
+	split: boolean;
 	starfield: boolean;
 	showScan: boolean;
+	biggestFirst: boolean; // Order: the notes with the most paragraphs appear first
+	tableOn: boolean; // the table builder replaces the form
+	table: TableSpec;
+	hideUnsorted: boolean; // leave out the catch-all group (Other, No tag, No type, vault root)
+	showRecord: boolean; // the paragraph and message dust around each note
+	caption: string; // big caption over the canvas, for walkthroughs and recordings
 }
 
 export const DEFAULT_SETTINGS: BrainSettings = {
@@ -106,8 +118,16 @@ export const DEFAULT_SETTINGS: BrainSettings = {
 	blendForm: "galaxy",
 	firing: true,
 	firingRate: 1,
+	neuronBright: 1,
+	split: false,
 	starfield: true,
 	showScan: false,
+	biggestFirst: false,
+	tableOn: false,
+	table: { across: "month", down: "group", filter: "", form: "grid", smooth: 3 },
+	hideUnsorted: false,
+	showRecord: true,
+	caption: "",
 };
 
 // areas come from settings: "Name | #colour | brain, body, spine or fill", one per line, in display order
@@ -203,6 +223,16 @@ export async function collectNotes(app: App, s: BrainSettings): Promise<Entry[]>
 		} else if (s.groupBy === "month") {
 			const d = new Date(when[0]);
 			group = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+		} else if (s.groupBy === "year") group = String(new Date(when[0]).getFullYear());
+		else if (s.groupBy === "tag") group = tags[0] ? tags[0].replace(/^#/, "").split("/")[0] : "No tag";
+		else if (s.groupBy === "subfolder") { const d = f.path.split("/").slice(0, -1); group = d.length ? d.slice(0, 2).join("/") : "(vault root)"; }
+		else if (s.groupBy === "project") {
+			// a project property wins; otherwise the folder right under a "Projects" folder
+			const pr: unknown = cache?.frontmatter?.project, segs = f.path.split("/");
+			const at = segs.findIndex(x => /^projects?$/i.test(x));
+			const v: unknown = Array.isArray(pr) ? (pr as unknown[])[0] : pr;
+			group = typeof v === "string" && v.trim() ? v.replace(/^\[\[|\]\]$/g, "").split("|")[0].split("/").pop()!.trim()
+				: at >= 0 && at < segs.length - 2 ? segs[at + 1] : "No project";
 		}
 		out.push({
 			id: f.path,
@@ -210,13 +240,37 @@ export async function collectNotes(app: App, s: BrainSettings): Promise<Entry[]>
 			title: f.basename,
 			group,
 			time: when[0],
+			added: f.stat.ctime,
 			clock: when[1],
 			parts,
 			links,
+			tags,
+			reviewed: /^(true|yes|done|reviewed)$/i.test(String(cache?.frontmatter?.reviewed ?? cache?.frontmatter?.status ?? "")),
 			text: scrub(`${f.basename} ${f.basename} ${f.basename} ${tags.join(" ")} ${body}`),
 		});
 	}
+	if (s.groupBy === "hub") hubGroups(out);
 	return out;
+}
+
+// Group by hub: the vault's most-linked notes become hubs and every other note joins the hub it is most tied
+// to (a link either way); a hub is its own group, and notes tied to no hub are "No hub"
+function hubGroups(out: Entry[]) {
+	const deg = new Map<string, number>(), back = new Map<string, Set<string>>();
+	for (const e of out) for (const l of e.links) {
+		deg.set(e.id, (deg.get(e.id) ?? 0) + 1); deg.set(l, (deg.get(l) ?? 0) + 1);
+		if (!back.has(l)) back.set(l, new Set()); back.get(l)!.add(e.id);
+	}
+	const byId = new Map(out.map(e => [e.id, e]));
+	const hubs = [...deg].filter(([id]) => byId.has(id)).sort((a, b) => b[1] - a[1]).slice(0, 12).map(([id]) => id);
+	const hubSet = new Set(hubs);
+	for (const e of out) {
+		if (hubSet.has(e.id)) { e.group = e.title; continue; }
+		const tied = hubs.filter(h => e.links.includes(h) || back.get(e.id)?.has(h));
+		// the smallest hub it touches says the most about it (everything links to the index)
+		tied.sort((a, b) => (deg.get(a) ?? 0) - (deg.get(b) ?? 0));
+		e.group = tied.length ? byId.get(tied[0])!.title : "No hub";
+	}
 }
 
 // Claude Code and Codex history: one entry per session, one dot per message the user typed.

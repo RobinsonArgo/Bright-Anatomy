@@ -11,9 +11,17 @@ export interface Ctx {
 	g: Vec3[]; // global semantic coords (galaxy)
 	tMin: number;
 	tMax: number;
+	deg?: number[]; // links per entry
+	tagged?: boolean[]; // entry has at least one tag
+	table?: TableSpec; // the table builder's choices
 }
 
-export interface Label { text: string; p: Vec3; kind: "group" | "axis" }
+// the table builder: two properties on the axes, an optional filter on a third, drawn in one of six forms
+export type Axis = "none" | "group" | "month" | "year" | "hour" | "weekday" | "monthOfYear" | "week" | "dayAdded" | "weekAdded" | "monthAdded" | "yearAdded";
+export interface TableSpec { across: Axis; down: Axis; filter: string; form: "grid" | "bubbles" | "bars" | "heat" | "ribbon" | "waves"; smooth: number }
+export const AXES: [Axis, string][] = [["none", "None"], ["group", "Group"], ["month", "Month"], ["year", "Year"], ["hour", "Hour of the day"], ["weekday", "Weekday"], ["monthOfYear", "Month of the year"], ["week", "Week"], ["dayAdded", "Day added"], ["weekAdded", "Week added"], ["monthAdded", "Month added"], ["yearAdded", "Year added"]];
+
+export interface Label { text: string; p: Vec3; kind: "group" | "axis"; at?: Vec3 } // at: the spot the label points to, joined by a line
 
 export interface LayoutResult {
 	anchor: Float32Array; // entries * 3
@@ -23,31 +31,36 @@ export interface LayoutResult {
 	stat?: string;
 }
 
-export interface FormDef { id: string; name: string; hint: string }
+export interface FormDef { id: string; name: string; hint: string; answer?: boolean }
 
 export const FORMS: FormDef[] = [
 	{ id: "anatomy", name: "Anatomy", hint: "brain, spine and nerves" },
 	{ id: "galaxy", name: "Galaxy", hint: "free cloud, similar notes close" },
+	{ id: "grid", name: "Grid", hint: "a square of dots per group, side by side" },
 	{ id: "spheres", name: "Spheres", hint: "one ball per folder" },
 	{ id: "clusters", name: "Clusters", hint: "balls by topic, not folder" },
 	{ id: "shells", name: "Shells", hint: "one shell per folder" },
 	{ id: "wheel", name: "Wheel", hint: "folder slices, older inside" },
 	{ id: "ribbon", name: "Ribbon", hint: "folders × months" },
-	{ id: "lifelines", name: "Lifelines", hint: "each folder over time" },
-	{ id: "stream", name: "Stream", hint: "how much you wrote, stacked" },
-	{ id: "waves", name: "Waves", hint: "a wave per area over time" },
-	{ id: "bars", name: "Bars", hint: "notes per month, stacked by area" },
+	{ id: "lifelines", name: "Lifelines", hint: "each folder over time", answer: true },
+	{ id: "stream", name: "Stream", hint: "how much you wrote, stacked", answer: true },
+	{ id: "waves", name: "Waves", hint: "a wave per area over time", answer: true },
+	{ id: "bars", name: "Bars", hint: "notes per month, stacked by area", answer: true },
 	{ id: "blocks", name: "Blocks", hint: "a row per area, similar notes in blocks" },
 	{ id: "radial", name: "Radial", hint: "a spoke per area, newer further out" },
 	{ id: "year", name: "Year", hint: "the last 12 months around a ring" },
 	{ id: "share", name: "Share", hint: "where most of your thinking goes" },
 	{ id: "folders", name: "Folders", hint: "boxes sized by folder" },
-	{ id: "calendar", name: "Calendar", hint: "every day you wrote" },
-	{ id: "clock", name: "Clock", hint: "what hour you write" },
-	{ id: "chord", name: "Chord", hint: "areas round a ring, links across it" },
-	{ id: "returns", name: "Returns", hint: "what you keep coming back to" },
-	{ id: "balance", name: "Balance", hint: "last 90 days against the 90 before" },
-	{ id: "ranks", name: "Ranks", hint: "each area's rank month by month" },
+	{ id: "calendar", name: "Calendar", hint: "every day you wrote", answer: true },
+	{ id: "clock", name: "Clock", hint: "what hour you write", answer: true },
+	{ id: "chord", name: "Chord", hint: "areas round a ring, links across it", answer: true },
+	{ id: "returns", name: "Returns", hint: "what you keep coming back to", answer: true },
+	{ id: "balance", name: "Balance", hint: "last 90 days against the 90 before", answer: true },
+	{ id: "ranks", name: "Ranks", hint: "each area's rank month by month", answer: true },
+	{ id: "flow", name: "Flow", hint: "months flowing into the groups they fed", answer: true },
+	{ id: "check", name: "Check", hint: "how much of each group is tagged", answer: true },
+	{ id: "columns", name: "Columns", hint: "a column per group, oldest at the bottom", answer: true },
+	{ id: "quad", name: "Quad", hint: "old or new against lonely or linked", answer: true },
 ];
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -614,6 +627,169 @@ function ranks(ctx: Ctx): LayoutResult {
 	return res;
 }
 
+// a square block of dots per group, laid out in rows like a contact sheet
+function grid(ctx: Ctx): LayoutResult {
+	const res = result(ctx.entries.length, true);
+	const G = ctx.groups.length, cols = Math.ceil(Math.sqrt(G * 1.6)), rows = Math.ceil(G / cols);
+	const cw = 6 / cols, ch = Math.min(cw, 4.2 / rows), most = Math.max(1, ...ctx.groups.map(g => g.count));
+	const seen = ctx.groups.map(() => 0);
+	const order = ctx.entries.map((_, i) => i).sort((a, b) => ctx.entries[a].time - ctx.entries[b].time);
+	for (const i of order) {
+		const g = ctx.gi[i], n = ctx.groups[g].count, side = Math.ceil(Math.sqrt(n)), k = seen[g]++;
+		const size = Math.min(cw, ch) * 0.78 * Math.sqrt(n / most) + 0.05, step = size / side;
+		const cx = -3 + (g % cols + 0.5) * cw, cy = (rows / 2 - Math.floor(g / cols) - 0.5) * ch;
+		res.anchor.set([cx - size / 2 + (k % side + 0.5) * step, cy + size / 2 - (Math.floor(k / side) + 0.5) * step, 0], i * 3);
+		res.spread[i] = step * 0.3;
+	}
+	ctx.groups.forEach((g, k) => res.labels.push({ text: `${g.name} ${g.count}`, p: [-3 + (k % cols + 0.5) * cw, (rows / 2 - Math.floor(k / cols)) * ch - 0.06, 0], kind: "group" }));
+	return res;
+}
+
+// each note travels a curve from its month (left) to its group (right), so you see which months fed which groups
+function flow(ctx: Ctx): LayoutResult {
+	const res = result(ctx.entries.length, true);
+	const m0 = monthKey(ctx.tMin), M = Math.max(1, monthKey(ctx.tMax) - m0 + 1), G = ctx.groups.length;
+	const H = 4, xL = -2.6, xR = 2.6;
+	const yM = (m: number) => H / 2 - (m + 0.5) * H / M, yG = (g: number) => H / 2 - (g + 0.5) * H / G;
+	ctx.entries.forEach((e, i) => {
+		const m = Math.min(M - 1, Math.max(0, monthKey(e.time) - m0)), g = ctx.gi[i], t = ctx.u[i][0];
+		const s = t * t * (3 - 2 * t); // ease, so the bands bend like a sankey
+		res.anchor.set([xL + (xR - xL) * t, yM(m) + (yG(g) - yM(m)) * s + (ctx.u[i][1] - 0.5) * 0.04, 0], i * 3);
+		res.spread[i] = 0.012;
+	});
+	const every = Math.max(1, Math.ceil(M / 14));
+	for (let m = 0; m < M; m += every) { const mk = m0 + m; res.labels.push({ text: `${MONTHS[mk % 12]} ${String(Math.floor(mk / 12)).slice(2)}`, p: [xL - 0.2, yM(m), 0], kind: "axis" }); }
+	ctx.groups.forEach((g, k) => res.labels.push({ text: `${g.name} ${g.count}`, p: [xR + 0.2, yG(k), 0], kind: "axis" }));
+	res.stat = "Each note runs from the month it was written to the group it belongs to.";
+	return res;
+}
+
+// a bar per group: tagged notes on the left, untagged on the right, so you can check what still needs sorting
+function check(ctx: Ctx): LayoutResult {
+	const res = result(ctx.entries.length, true);
+	const G = ctx.groups.length, dy = Math.min(0.34, 4 / G), y0 = (G - 1) * dy / 2, W = 5, x0 = -W / 2 + 0.8;
+	const most = Math.max(1, ...ctx.groups.map(g => g.count)), tagged = ctx.groups.map(() => 0), seen = ctx.groups.map(() => [0, 0]);
+	ctx.entries.forEach((_, i) => { if (ctx.tagged?.[i]) tagged[ctx.gi[i]]++; });
+	ctx.entries.forEach((_, i) => {
+		const g = ctx.gi[i], on = ctx.tagged?.[i] ? 0 : 1, k = seen[g][on]++;
+		const x = on === 0 ? k : tagged[g] + k;
+		res.anchor.set([x0 + (x + 0.5) / most * W, y0 - g * dy + (ctx.u[i][1] - 0.5) * dy * 0.5, on ? -0.4 : 0], i * 3);
+		res.spread[i] = dy * 0.05;
+	});
+	ctx.groups.forEach((g, k) => res.labels.push({ text: `${g.name} · ${Math.round(tagged[k] / Math.max(1, g.count) * 100)}% tagged`, p: [x0 - 0.15, y0 - k * dy, 0], kind: "axis" }));
+	const all = tagged.reduce((a, b) => a + b, 0);
+	res.stat = `${Math.round(all / Math.max(1, ctx.entries.length) * 100)}% of everything shown has a tag; the dim end of each bar still needs one.`;
+	return res;
+}
+
+// a column per group, as tall as it is big, its notes stacked oldest at the bottom
+function columns(ctx: Ctx): LayoutResult {
+	const res = result(ctx.entries.length, true);
+	const G = ctx.groups.length, W = 6, dx = W / G, bw = dx * 0.6, most = Math.max(1, ...ctx.groups.map(g => g.count));
+	const cols = Math.max(1, Math.floor(bw / 0.05)), seen = ctx.groups.map(() => 0);
+	const order = ctx.entries.map((_, i) => i).sort((a, b) => ctx.entries[a].time - ctx.entries[b].time);
+	const H = 3.6, yb = -1.8;
+	for (const i of order) {
+		const g = ctx.gi[i], k = seen[g]++;
+		res.anchor.set([-W / 2 + g * dx + (dx - bw) / 2 + ((k % cols) + 0.5) * bw / cols, yb + Math.floor(k / cols) / Math.ceil(most / cols) * H, 0], i * 3);
+		res.spread[i] = bw / cols * 0.3;
+	}
+	ctx.groups.forEach((g, k) => {
+		res.labels.push({ text: g.name, p: [-W / 2 + (k + 0.5) * dx, yb - 0.12, 0], kind: "axis" });
+		res.labels.push({ text: String(g.count), p: [-W / 2 + (k + 0.5) * dx, yb + g.count / most * H + 0.1, 0], kind: "axis" });
+	});
+	return res;
+}
+
+// four quarters: old against new across, few links against many up, so the busy hubs and the forgotten notes stand out
+function quad(ctx: Ctx): LayoutResult {
+	const res = result(ctx.entries.length, true);
+	const d = ctx.deg ?? ctx.entries.map(e => e.links.length), top = Math.log1p(Math.max(1, ...d));
+	ctx.entries.forEach((e, i) => {
+		res.anchor.set([-2.6 + tNorm(ctx, e.time) * 5.2, -1.8 + Math.log1p(d[i]) / top * 3.6 + (ctx.u[i][1] - 0.5) * 0.08, 0], i * 3);
+		res.spread[i] = 0.02;
+	});
+	res.labels.push(
+		{ text: "old and linked", p: [-1.6, 1.95, 0], kind: "axis" }, { text: "new and linked", p: [1.6, 1.95, 0], kind: "axis" },
+		{ text: "old and alone", p: [-1.6, -1.95, 0], kind: "axis" }, { text: "new and alone", p: [1.6, -1.95, 0], kind: "axis" });
+	res.stat = "Across: older to newer. Up: more links.";
+	return res;
+}
+
+// ---------- the table builder ----------
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+function axisKeys(ctx: Ctx, a: Axis): { key: (i: number) => number; names: string[] } {
+	// "… added" axes use when the file was created instead of the note's own date
+	if (a.endsWith("Added")) {
+		const T = (i: number) => ctx.entries[i].added ?? ctx.entries[i].time;
+		const ts = ctx.entries.map((_, i) => T(i)), lo = Math.min(...ts), hi = Math.max(...ts);
+		const sub: Ctx = { ...ctx, tMin: lo, tMax: hi, entries: ctx.entries.map(e => ({ ...e, time: e.added ?? e.time })) };
+		if (a === "dayAdded") { const D0 = Math.floor(lo / 864e5), N = Math.min(400, Math.floor(hi / 864e5) - D0 + 1); return { key: i => Math.min(N - 1, Math.max(0, Math.floor(T(i) / 864e5) - D0)), names: Array.from({ length: N }, (_, k) => new Date((D0 + k) * 864e5).toLocaleDateString(undefined, { month: "short", day: "numeric" })) }; }
+		return axisKeys(sub, a === "weekAdded" ? "week" : a === "monthAdded" ? "month" : "year");
+	}
+	const d = (i: number) => new Date(ctx.entries[i].time);
+	if (a === "group") return { key: i => ctx.gi[i], names: ctx.groups.map(g => g.name) };
+	if (a === "hour") return { key: i => d(i).getHours(), names: Array.from({ length: 24 }, (_, h) => `${h}:00`) };
+	if (a === "weekday") return { key: i => d(i).getDay(), names: WEEKDAYS };
+	if (a === "monthOfYear") return { key: i => d(i).getMonth(), names: MONTHS };
+	if (a === "year") { const y0 = new Date(ctx.tMin).getFullYear(), y1 = new Date(ctx.tMax).getFullYear(); return { key: i => Math.min(y1, Math.max(y0, d(i).getFullYear())) - y0, names: Array.from({ length: y1 - y0 + 1 }, (_, k) => String(y0 + k)) }; }
+	if (a === "month") { const m0 = monthKey(ctx.tMin), M = Math.max(1, monthKey(ctx.tMax) - m0 + 1); return { key: i => Math.min(M - 1, Math.max(0, monthKey(ctx.entries[i].time) - m0)), names: Array.from({ length: M }, (_, k) => `${MONTHS[(m0 + k) % 12]} ${String(Math.floor((m0 + k) / 12)).slice(2)}`) }; }
+	if (a === "week") { const W0 = Math.floor(ctx.tMin / 6048e5), N = Math.max(1, Math.floor(ctx.tMax / 6048e5) - W0 + 1); return { key: i => Math.min(N - 1, Math.max(0, Math.floor(ctx.entries[i].time / 6048e5) - W0)), names: Array.from({ length: N }, (_, k) => new Date((W0 + k) * 6048e5).toLocaleDateString(undefined, { month: "short", day: "numeric" })) }; }
+	return { key: () => 0, names: [""] };
+}
+function table(ctx: Ctx): LayoutResult {
+	const spec = ctx.table ?? { across: "month", down: "group", filter: "", form: "grid", smooth: 3 };
+	const res = result(ctx.entries.length, true);
+	const A = axisKeys(ctx, spec.across), D = axisKeys(ctx, spec.down), nx = A.names.length, ny = D.names.length;
+	const W = 6, H = 4, dx = W / nx, dy = H / ny, x0 = -W / 2, y0 = H / 2;
+	const keep = (i: number) => !spec.filter || ctx.groups[ctx.gi[i]].name === spec.filter;
+	const cnt = Array.from({ length: nx }, () => new Array<number>(ny).fill(0));
+	ctx.entries.forEach((_, i) => { if (keep(i)) cnt[A.key(i)][D.key(i)]++; });
+	const most = Math.max(1, ...cnt.flat()), seen = cnt.map(c => c.map(() => 0));
+	const rowTot = D.names.map((_, y) => cnt.reduce((n, c) => n + c[y], 0)), colTot = cnt.map(c => c.reduce((a, b) => a + b, 0));
+	const mostCol = Math.max(1, ...colTot);
+	// waves: a smoothed line per row across the columns
+	const sm = Math.max(0, spec.smooth), wave = D.names.map((_, y) => A.names.map((__, x) => {
+		let s = 0, w = 0;
+		for (let k = Math.max(0, x - 3 * sm); k <= Math.min(nx - 1, x + 3 * sm); k++) { const g = sm ? Math.exp(-((k - x) ** 2) / (2 * sm * sm)) : k === x ? 1 : 0; s += g * cnt[k][y]; w += g; }
+		return w ? s / w : 0;
+	}));
+	const mostWave = Math.max(1e-6, ...wave.flat());
+	ctx.entries.forEach((_, i) => {
+		if (!keep(i)) { res.anchor.set([0, 0, -6], i * 3); res.spread[i] = 0; return; } // filtered out: tucked far behind
+		const x = A.key(i), y = D.key(i), n = cnt[x][y], k = seen[x][y]++;
+		const cx = x0 + (x + 0.5) * dx, cy = y0 - (y + 0.5) * dy;
+		const u = ctx.u[i];
+		let p: [number, number];
+		if (spec.form === "bars") { // stacked bars across, one colour band per row
+			const below = cnt[x].slice(0, y).reduce((a, b) => a + b, 0);
+			p = [cx + (u[0] - 0.5) * dx * 0.6, -H / 2 + (below + k + 0.5) / mostCol * H];
+		} else if (spec.form === "heat") { // the cell filled evenly, brighter where there is more
+			const side = Math.ceil(Math.sqrt(n));
+			p = [cx - dx * 0.45 + ((k % side) + 0.5) / side * dx * 0.9, cy + dy * 0.45 - (Math.floor(k / side) + 0.5) / side * dy * 0.9];
+		} else if (spec.form === "ribbon") { // each row a band, as thick as its share of that column
+			const th = n / most * dy * 0.95;
+			p = [cx + (u[0] - 0.5) * dx * 0.95, cy + (u[1] - 0.5) * th];
+		} else if (spec.form === "waves") { // each row a wave: its smoothed count over the columns
+			const h = wave[y][x] / mostWave * dy * 1.8;
+			p = [cx + (u[0] - 0.5) * dx, cy - dy * 0.45 + u[1] * h];
+		} else { // grid and bubbles: a sunflower in the cell, bubbles sized by count
+			const R = Math.min(dx, dy) * 0.46 * (spec.form === "bubbles" ? Math.sqrt(n / most) : 1);
+			const r = R * Math.sqrt((k + 0.5) / n), a = k * GOLDEN;
+			p = [cx + Math.cos(a) * r, cy + Math.sin(a) * r];
+		}
+		res.anchor.set([p[0], p[1], 0], i * 3);
+		res.spread[i] = Math.min(dx, dy) * 0.04;
+	});
+	const everyX = Math.max(1, Math.ceil(nx / 14)), everyY = Math.max(1, Math.ceil(ny / 16));
+	A.names.forEach((n, x) => { if (x % everyX === 0 && n) res.labels.push({ text: n, p: [x0 + (x + 0.5) * dx, -H / 2 - 0.12, 0], kind: "axis" }); });
+	D.names.forEach((n, y) => { if (y % everyY === 0 && n && spec.form !== "bars") res.labels.push({ text: `${n} ${rowTot[y]}`, p: [x0 - 0.15, y0 - (y + 0.5) * dy, 0], kind: "axis" }); });
+	// waves get a scale: what a full-height wave means
+	if (spec.form === "waves") res.labels.push({ text: `scale: full height = ${Math.round(mostWave * 10) / 10} per ${AXES.find(a => a[0] === spec.across)?.[1].toLowerCase() ?? "column"}`, p: [x0 + W / 2, y0 + 0.25, 0], kind: "axis" });
+	res.stat = `${spec.form[0].toUpperCase()}${spec.form.slice(1)} of ${AXES.find(a => a[0] === spec.down)?.[1]} by ${AXES.find(a => a[0] === spec.across)?.[1]}${spec.filter ? `, only ${spec.filter}` : ""}.`;
+	return res;
+}
+
 export const LAYOUTS: Record<string, (ctx: Ctx) => LayoutResult> = {
-	galaxy, spheres, clusters, shells, wheel, ribbon, lifelines, stream, waves, bars, blocks, radial, year, share, folders, calendar, clock, chord, returns, balance, ranks,
+	galaxy, spheres, clusters, shells, wheel, ribbon, lifelines, stream, waves, bars, blocks, radial, year, share, folders, calendar, clock, chord, returns, balance, ranks, grid, flow, check, columns, quad, table,
 };
