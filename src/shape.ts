@@ -361,13 +361,13 @@ export function regionByName(n: string) {
 	return REGIONS.find(r => r.name === n)!;
 }
 
-// faint outline dust so the shape reads even with few notes
+// faint outline dust so the brain's shape reads even with few notes
 export function outlinePoints(count: number, seed = 7): Float32Array {
 	const r = rng(seed);
 	const cortex = cortexPool(Math.floor(count * 0.55), seed + 1).pts;
 	const out = new Float32Array(count * 3);
 	out.set(cortex, 0);
-	const rest = [cerebellum, brainstem, spine, spine, nerves, nerves];
+	const rest = [cerebellum, cerebellum, brainstem]; // the body has its own glow, the root tree
 	for (let i = cortex.length / 3; i < count; i++) {
 		const p = rest[Math.floor(r() * rest.length)].sample([r(), r(), r()], r);
 		out.set(p, i * 3);

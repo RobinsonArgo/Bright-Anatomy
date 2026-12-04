@@ -81,13 +81,14 @@ uniform float uMix, uPix, uSize;
 void main() {
 	vec4 mv = modelViewMatrix * vec4(position, 1.0);
 	gl_Position = projectionMatrix * mv;
-	gl_PointSize = (1.0 - uMix) * 6.0 * uSize * uPix / -mv.z;
+	// never smaller than about a pixel and a half, so the shape still reads with small dots and links off
+	gl_PointSize = (1.0 - uMix) * max(1.6 * uPix, 6.0 * uSize * uPix / -mv.z);
 }`;
 const DUST_FRAG = `
-uniform float uMix; uniform vec3 uColor;
+uniform float uMix, uAlpha; uniform vec3 uColor;
 void main() {
 	float d = length(gl_PointCoord - 0.5);
-	float a = exp(-d * d * 18.0) * 0.22 * (1.0 - uMix);
+	float a = exp(-d * d * 18.0) * uAlpha * (1.0 - uMix);
 	if (a < 0.003) discard;
 	gl_FragColor = vec4(uColor * a, a);
 }`;
@@ -823,10 +824,10 @@ export class BrainView extends ItemView {
 
 		// outline dust
 		const dgeo = new THREE.BufferGeometry();
-		dgeo.setAttribute("position", new THREE.BufferAttribute(outlinePoints(9000), 3));
+		dgeo.setAttribute("position", new THREE.BufferAttribute(outlinePoints(20000), 3));
 		this.dustMat = new THREE.ShaderMaterial({
 			vertexShader: DUST_VERT, fragmentShader: DUST_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize }, uColor: { value: new THREE.Color(0x8fa3c8) } },
+			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize }, uAlpha: { value: 0.3 }, uColor: { value: new THREE.Color(0x8fa3c8) } },
 		});
 		this.dust = new THREE.Points(dgeo, this.dustMat);
 		this.dust.frustumCulled = false;
@@ -835,10 +836,10 @@ export class BrainView extends ItemView {
 
 		// the body: a glowing tree of nerve roots around the spine (anatomy form)
 		const bgeo = new THREE.BufferGeometry();
-		bgeo.setAttribute("position", new THREE.BufferAttribute(bodyPoints(14000), 3));
+		bgeo.setAttribute("position", new THREE.BufferAttribute(bodyPoints(40000), 3));
 		this.bodyMat = new THREE.ShaderMaterial({
 			vertexShader: DUST_VERT, fragmentShader: DUST_FRAG, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize * 1.15 }, uColor: { value: new THREE.Color(s.bodyColor) } },
+			uniforms: { uMix: { value: this.mix }, uPix: { value: 1 }, uSize: { value: s.pointSize * 1.15 }, uAlpha: { value: 0.5 }, uColor: { value: new THREE.Color(s.bodyColor) } },
 		});
 		this.body = new THREE.Points(bgeo, this.bodyMat);
 		this.body.frustumCulled = false;
