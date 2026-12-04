@@ -1110,8 +1110,29 @@ export class BrainView extends ItemView {
 			it.onclick = () => this.focusFolder(this.focusGroup === g.name ? null : g.name);
 		}
 		this.legend.createDiv({ text: "Hover a speck to see the note · Click to open it · Drag to turn · Scroll to zoom", cls: "mb-legend-hint" });
+		this.drawMinimap(this.legend.createEl("canvas", { cls: "mb-minimap" }));
 		const all = this.legend.createEl("button", { text: "Show everything", cls: "mb-show-all" });
 		all.onclick = () => { this.searchEl.value = ""; this.focusFolder(null); };
+	}
+
+	// a small map of the whole body, front on, in area colours (like mindcorpus's corner brain); the focused area stays bright
+	private drawMinimap(cv: HTMLCanvasElement) {
+		const pos = this.anatomyPos, col = this.points?.geometry.getAttribute("color");
+		if (!pos || !col) return;
+		const W = 180, H = 240, dpr = window.devicePixelRatio || 1;
+		cv.width = W * dpr; cv.height = H * dpr;
+		const g = cv.getContext("2d");
+		if (!g) return;
+		g.scale(dpr, dpr);
+		g.globalCompositeOperation = "lighter";
+		const sc = 38, cx = W / 2, top = 40, step = Math.max(1, Math.floor(pos.length / 3 / 6000));
+		const focus = this.focusGroup ? this.groups.findIndex(x => x.name === this.focusGroup) : -1;
+		for (let i = 0; i < pos.length / 3; i += step) {
+			const dim = focus >= 0 && this.gIdx[this.ownerOf[i]] !== focus ? 0.12 : 0.7;
+			const c = (k: number) => Math.round(Math.min(1, col.getComponent(i, k)) * 255);
+			g.fillStyle = `rgba(${c(0)},${c(1)},${c(2)},${dim})`;
+			g.fillRect(cx + pos[i * 3] * sc, top - pos[i * 3 + 1] * sc, 1.2, 1.2);
+		}
 	}
 
 	// ---------- forms ----------

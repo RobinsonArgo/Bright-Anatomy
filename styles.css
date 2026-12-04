@@ -124,3 +124,4 @@
 
 /* top-bar buttons side by side */
 .mb-root .mb-top-btns { display: flex; gap: 6px; }
+.mb-areas .mb-minimap { display: block; width: 180px; height: 240px; margin: 10px auto 4px; }
