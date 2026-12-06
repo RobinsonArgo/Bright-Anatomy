@@ -6,7 +6,7 @@
 
 Every note is a bright dot, and every paragraph inside it is a smaller dot next to it. The thinking parts of your life fill the brain. The most-connected notes of the areas you choose as your backbone are the vertebrae. The doing parts (people, health, hobbies) sit on the ribs and on nerves that grow like a tree's roots, and make up the body.
 
-Part of the [Argo-Link](https://github.com/RobinsonArgo/Argo-Link) family: Argo-Link installs it, and its default areas fit an Argo-Link vault out of the box. It works in any vault. In an Argo-Link vault, `/setup` also places your own clubs, teams, labs and hobbies in the right areas (it writes `raw/Profile/Add-ons.json`, which Bright Anatomy applies once; your later changes stay).
+Part of the [Argo-Link](https://github.com/RobinsonArgo/Argo-Link) family: Argo-Link installs it, and its default areas fit an Argo-Link vault out of the box. It works in any vault. In an Argo-Link vault, `/setup` also places your own clubs, teams, labs and hobbies in the right areas (it writes `raw/Profile/Add-ons.json`, which Bright Anatomy applies once; your later changes stay). In any other vault, the first time the brain opens it lists your folders that don't have an area yet (a club, a sport, a job, a hobby), with a best guess for each; pick and save. Run it again with the command **Place my folders in areas**.
 
 A fork of [Brainiac](https://github.com/lukejacobsen7/brainiac) by Luke Jacobsen (MIT). Works on desktop and mobile; your Claude and Codex chats show only on the computer that has them.
 

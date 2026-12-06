@@ -37,6 +37,7 @@ export interface BrainSettings {
 	groupBy: "area" | "folder" | "subfolder" | "type" | "month" | "year" | "tag" | "project" | "hub";
 	areaRules: string;
 	starterMade?: string; // when Argo-Link setup's rules were last applied
+	welcomed?: boolean; // the first-open questions were shown (or not needed)
 	rulesVersion: number; // bumped when the default areas change, so old saved rules get replaced
 	areas: string; // one per line: "Name | #colour | brain, body, spine or fill", in display order // one per line: "text in the note's path => Area"; first match wins
 	showBody: boolean;
@@ -148,7 +149,7 @@ export function parseAreas(text: string): Areas {
 }
 
 // "Areas of your life": the first rule whose text appears in the note's path decides its area
-function areaOf(rules: string): (path: string) => string {
+export function areaOf(rules: string): (path: string) => string {
 	const list = rules.split("\n").map(l => l.split("=>")).filter(x => x.length === 2)
 		.map(([k, v]) => [k.trim().toLowerCase(), v.trim()] as [string, string]);
 	return path => {

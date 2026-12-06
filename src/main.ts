@@ -1,5 +1,6 @@
 import { App, Notice, PluginSettingTab, Setting, Plugin } from "obsidian";
 import { STARTER, newStarter } from "./starter";
+import { WelcomeModal, unsorted, vaultFolders } from "./welcome";
 import { BrainView, VIEW_TYPE } from "./view";
 import { BrainSettings, DEFAULT_SETTINGS } from "./data";
 
@@ -29,9 +30,11 @@ export default class BrainiacPlugin extends Plugin {
 		this.registerView(VIEW_TYPE, leaf => new BrainView(leaf, this));
 		this.addRibbonIcon("brain-circuit", "Open Bright Anatomy", () => { void this.activate(); });
 		this.addCommand({ id: "open", name: "Open brain view", callback: () => { void this.activate(); } });
+		this.addCommand({ id: "welcome", name: "Place my folders in areas", callback: () => { void this.welcome(true); } });
 	}
 
 	async activate() {
+		await this.welcome();
 		const ws = this.app.workspace;
 		let leaf = ws.getLeavesOfType(VIEW_TYPE)[0];
 		if (!leaf) {
@@ -39,6 +42,28 @@ export default class BrainiacPlugin extends Plugin {
 			await leaf.setViewState({ type: VIEW_TYPE, active: true });
 		}
 		await ws.revealLeaf(leaf);
+	}
+
+	/** The first time the brain opens without Argo-Link setup: ask where the student's own folders belong. */
+	async welcome(force = false) {
+		if (!force && (this.settings.starterMade || this.settings.welcomed)) return;
+		const areas = this.settings.areas.split("\n").map((l) => l.split("|")[0].trim()).filter(Boolean);
+		const folders = unsorted(vaultFolders(this.app), this.settings.areaRules);
+		this.settings.welcomed = true;
+		if (!folders.length) { await this.saveSettings(); return; }
+		await new Promise<void>((resolve) => {
+			const m = new WelcomeModal(this.app, folders, areas, async (rules) => {
+				if (rules.length) { // just above the catch-all, so the more specific rules already there still win
+					const lines = this.settings.areaRules.split("\n"), end = lines.findIndex((l) => l.trim().startsWith("=>"));
+					lines.splice(end < 0 ? lines.length : end, 0, ...rules);
+					this.settings.areaRules = lines.join("\n");
+				}
+				await this.saveSettings();
+				if (rules.length) new Notice(`Bright Anatomy: ${rules.length} of your folders placed.`);
+			});
+			m.onClose = () => { m.contentEl.empty(); resolve(); };
+			m.open();
+		});
 	}
 
 	/** Rules from Argo-Link setup (raw/Profile/Add-ons.json) that place the student's own classes and projects in areas; they go first, since the first match wins. */
