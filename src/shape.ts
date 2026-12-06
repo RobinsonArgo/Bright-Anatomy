@@ -352,7 +352,7 @@ const branches: Region = {
 	},
 };
 
-// the ribcage: 12 ribs hanging off the chest vertebrae, curving round to the breastbone
+// the ribcage: 12 ribs hanging off the chest vertebrae, curving round to the front (no breastbone)
 export const RIBS = 12;
 // the cage hangs high, right under the brain (a short neck), and is tall: the 12 ribs are spread evenly from just
 // below the brainstem down to the lower back
@@ -361,12 +361,13 @@ export function ribPoint(i: number, s: number, side: number): Vec3 {
 	// i: rib 0 (top) to 11; s: 0 at the spine, 1 at the front
 	const c = spinePoint(ribT(i));
 	const f = (i + 1) / (RIBS + 1);
-	// a lantern: narrow at the top, widest about two thirds of the way down, curving back in at the bottom
-	const bulge = Math.exp(-(((f - 0.65) / 0.45) ** 2));
-	const W = 0.36 + 0.7 * bulge;
-	const D = 0.26 + 0.3 * bulge;
-	// the lower ribs stop short of the breastbone; the last two are short floating ribs
-	const reach = i < 7 ? 1 : i < 10 ? 1 - (i - 6) * 0.11 : i === 10 ? 0.42 : 0.3;
+	// like a real cage: the first rib is small, the next few flare out fast, the middle stays widest,
+	// and it narrows toward the bottom
+	const W = f < 0.3 ? 1.1 * (1 - 0.65 * (1 - f / 0.3) ** 1.5) : 1.1 * (1 - 0.55 * (Math.max(0, f - 0.45) / 0.5) ** 1.3);
+	const D = 0.5 * W;
+	// no breastbone: the front ends stop short of the middle, leaving a gap; the lower ribs stop shorter
+	// and the last two are short floating ribs
+	const reach = i < 7 ? 0.9 : i < 10 ? 0.9 - (i - 6) * 0.07 : i === 10 ? 0.42 : 0.3;
 	const ph = s * Math.PI * reach;
 	// each rib leaves the spine a little up and back, then sweeps down and forward, so the front sits
 	// well below where it meets the spine; the lower ribs slope more steeply
@@ -374,24 +375,6 @@ export function ribPoint(i: number, s: number, side: number): Vec3 {
 	const drop = 0.34 * Math.sin(ph / 2) ** 1.4 * (0.45 + 1.1 * f);
 	const back = 0.07 * Math.sin(Math.min(ph, Math.PI / 1.6) * 1.6);
 	return [side * W * Math.sin(ph), c[1] + rise - drop, c[2] + D - D * Math.cos(ph) - back];
-}
-// a shoulder blade on each side: a curved plate on the back of the top ribs, narrowing to a point at the bottom
-// (no arms or collarbones, so the body stays a clean trunk); s runs down the blade
-export function bladePoint(s: number, side: number): Vec3 {
-	const top = ribPoint(0, 1, 1), back = spinePoint(ribT(0)), y = back[1] + 0.03, z = top[2] - 0.42;
-	const w = 0.32 * (1 - s) * Math.sin(Math.PI * Math.min(1, 0.2 + s));
-	return [side * (0.62 - 0.12 * s + (((s * 7919) % 1) - 0.5) * w), y - 0.7 * s, z - 0.08 * Math.sin(Math.PI * s)];
-}
-// the breastbone as a plate: a wide handle at the top, a long body, and a small tip; u runs across it, s down it
-export function sternumPoint(s: number, u: number): Vec3 {
-	const top = ribPoint(0, 1, 1), low = ribPoint(6, 1, 1), y = top[1] + 0.06 + (low[1] - top[1] - 0.18) * s;
-	const w = s < 0.22 ? 0.13 - 0.2 * s : s < 0.92 ? 0.075 : 0.075 * (1 - (s - 0.92) / 0.08) + 0.01;
-	return [(u - 0.5) * 2 * w, y, top[2] + (low[2] - top[2]) * s + 0.02];
-}
-// cartilage from the front of the lower ribs, curving up to the bottom of the breastbone
-export function cartilagePoint(i: number, s: number, side: number): Vec3 {
-	const a = ribPoint(i, 1, side), b = sternumPoint(0.9, 0.5);
-	return [a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * Math.pow(s, 0.6), a[2] + (b[2] - a[2]) * s];
 }
 // the pelvis at the foot of the spine: the sacrum, the two hip wings and the ring that runs round to the front
 export function pelvisPoint(part: 0 | 1 | 2 | 3, s: number, side: number): Vec3 {
@@ -437,7 +420,7 @@ export function outlinePoints(count: number, seed = 7): Float32Array {
 	return out;
 }
 
-// the body glow: a skeleton drawn in dotted light. Ribs, breastbone, collarbones, shoulder blades and arms, the vertebrae
+// the body glow: a skeleton drawn in dotted light. Ribs (open at the front, no shoulder bones), the vertebrae
 // round a dense spinal cord that rises into the brain, and the roots of the nerves below the ribs
 const TREE_LEN = TREE.reduce((n, nv) => n + nv.len, 0);
 export function bodyPoints(count: number, seed = 11): Float32Array {
@@ -449,10 +432,7 @@ export function bodyPoints(count: number, seed = 11): Float32Array {
 		let p: Vec3;
 		const k = r();
 		const sd = r() < 0.5 ? -1 : 1, b1 = (n: number) => Math.min(1, Math.max(0, bead(r(), n)));
-		if (k < 0.24) p = j(ribPoint(Math.floor(r() * RIBS), b1(34), sd), 0.009);
-		else if (k < 0.26) p = j(cartilagePoint(7 + Math.floor(r() * 3), b1(10), sd), 0.007);
-		else if (k < 0.305) p = j(sternumPoint(b1(22), r()), 0.006); // the breastbone plate
-		else if (k < 0.33) p = j(bladePoint(r(), sd), 0.02); // the shoulder blades
+		if (k < 0.33) p = j(ribPoint(Math.floor(r() * RIBS), b1(34), sd), 0.009);
 		else if (k < 0.39) { const part = ([0, 1, 1, 2, 3] as const)[Math.floor(r() * 5)]; p = j(pelvisPoint(part, part === 0 ? r() : b1(26), sd), part === 0 ? 0.015 : 0.009); }
 		else if (k < 0.58) p = vertebraPoint(Math.floor(r() * VERTEBRAE), r);
 		else if (k < 0.7) p = cordPoint(r(), r); // from inside the brain all the way down, so the cord joins the brain
