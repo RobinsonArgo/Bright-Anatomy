@@ -36,6 +36,7 @@ export interface BrainSettings {
 	outline: boolean;
 	groupBy: "area" | "folder" | "subfolder" | "type" | "month" | "year" | "tag" | "project" | "hub";
 	areaRules: string;
+	starterMade?: string; // when Argo-Link setup's rules were last applied
 	rulesVersion: number; // bumped when the default areas change, so old saved rules get replaced
 	areas: string; // one per line: "Name | #colour | brain, body, spine or fill", in display order // one per line: "text in the note's path => Area"; first match wins
 	showBody: boolean;

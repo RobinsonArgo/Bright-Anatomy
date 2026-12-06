@@ -1,4 +1,5 @@
-import { App, PluginSettingTab, Setting, Plugin } from "obsidian";
+import { App, Notice, PluginSettingTab, Setting, Plugin } from "obsidian";
+import { STARTER, newStarter } from "./starter";
 import { BrainView, VIEW_TYPE } from "./view";
 import { BrainSettings, DEFAULT_SETTINGS } from "./data";
 
@@ -20,6 +21,10 @@ export default class BrainiacPlugin extends Plugin {
 			this.settings.rulesVersion = DEFAULT_SETTINGS.rulesVersion;
 		}
 		this.layoutCache = data.layoutCache ?? { engine: "", u: {}, g: {} };
+		await this.applyStarter();
+		const fromSetup = (f: { path: string }) => { if (f.path === STARTER) void this.applyStarter(); };
+		this.registerEvent(this.app.vault.on("create", fromSetup));
+		this.registerEvent(this.app.vault.on("modify", fromSetup));
 		this.addSettingTab(new AreasTab(this.app, this));
 		this.registerView(VIEW_TYPE, leaf => new BrainView(leaf, this));
 		this.addRibbonIcon("brain-circuit", "Open Bright Anatomy", () => { void this.activate(); });
@@ -34,6 +39,18 @@ export default class BrainiacPlugin extends Plugin {
 			await leaf.setViewState({ type: VIEW_TYPE, active: true });
 		}
 		await ws.revealLeaf(leaf);
+	}
+
+	/** Rules from Argo-Link setup (raw/Profile/Add-ons.json) that place the student's own classes and projects in areas; they go first, since the first match wins. */
+	async applyStarter() {
+		const st = await newStarter<{ areaRules?: string[] }>(this.app, "anatomy", this.settings.starterMade);
+		if (!st?.data.areaRules?.length) return;
+		const have = new Set(this.settings.areaRules.split("\n").map((l) => l.trim()));
+		const add = st.data.areaRules.map((l) => l.trim()).filter((l) => l.includes("=>") && !have.has(l));
+		this.settings.areaRules = [...add, this.settings.areaRules].join("\n");
+		this.settings.starterMade = st.made;
+		await this.saveSettings();
+		if (add.length) new Notice(`Bright Anatomy: ${add.length} of your classes and projects placed from your Argo-Link setup.`);
 	}
 
 	async saveSettings() {
